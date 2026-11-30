@@ -1,0 +1,76 @@
+# Aperture
+
+A native Linux desktop client for **Stremio-compatible addons**, in the spirit of Nuvio. It speaks the open addon protocol, so any Stremio addon works. It is not a rebrand of the Stremio shell and is not affiliated with Stremio, Nuvio or Valve.
+
+| Feature | What it does |
+| --- | --- |
+| **Organise content** | Library, your own **shelves** (drag a poster onto a shelf in the sidebar), pin shelves to Home, reorder or hide any Home row, watched marks, Continue watching. |
+| **Download manager** | Queue with a concurrency limit, pause and resume (HTTP Range), retry, resume after a restart, play offline, open the folder. Rust, byte-for-byte tested. |
+| **Simkl sync** | PIN login, pulls watched history and your plan-to-watch list, pushes what you watch, scrobbles live. Syncs **when a title finishes, when you leave it, when you close the app** and at startup. |
+| **Themes & appearance** | Six themes plus system and custom, accent hue, density, poster size, corner radius, UI scale, font, reduced motion, subtitle size. Every theme passes WCAG AA (tested). |
+| **Watch together** | Rooms with a code. Play, pause, seek and speed stay in step, with chat. Host from inside the app with one click (LAN or Tailscale) or run the standalone `aperture-relay`. Works with mpv and with the built-in player. |
+
+**Playback is mpv-first.** Debrid addons such as AIOStreams serve 2160p HEVC, Dolby Vision and Atmos in MKV, which WebKitGTK can't decode. Aperture starts mpv, then follows it over mpv's JSON IPC (position, pause, audio and subtitle tracks), so resume, Simkl, rooms and the Now Playing dock all work even though the picture is in mpv's window. A built-in HTML5 player handles web-safe streams and is the fallback.
+
+## Install on Fedora
+
+```bash
+# 1. System packages (needs sudo; Aperture itself never does this for you)
+./scripts/fedora-deps.sh            # prints the dnf commands; add --run to execute them
+
+# 2. Toolchain
+curl https://sh.rustup.rs -sSf | sh # Rust
+curl -fsSL https://bun.sh/install | bash
+
+# 3. Build and install to ~/.local
+./scripts/install-local.sh
+```
+
+That builds the UI, compiles the Tauri shell in release mode, and installs `aperture`, `aperture-relay`, a desktop entry and the icon. Launch **Aperture** from the app grid, or run `aperture`.
+
+mpv comes from RPM Fusion on Fedora: `sudo dnf install mpv` (enable RPM Fusion first if you haven't).
+
+If the window is blank on some Nvidia or Wayland setups: `WEBKIT_DISABLE_DMABUF_RENDERER=1 aperture`.
+
+## First run
+
+1. **Settings → Addons**, paste your addon URLs (`https://…/manifest.json` or `stremio://…`).
+2. Home fills with their catalogs. Open a title, press **Play**, pick a stream.
+3. **Settings → Simkl** for sync (you need a free client ID from simkl.com/settings/developer).
+
+Order matters for addons: Aperture asks them top to bottom for details. Move them with the arrows.
+
+## Develop
+
+```bash
+bun install
+bun run build                       # UI -> ui/dist
+APERTURE_DEV_ADDONS=./my-addons.txt bun run serve   # browser preview on :5173, one manifest URL per line
+bun run test                        # 32 UI tests + 15 Rust tests
+cargo run -p aperture-core --bin aperture-relay     # standalone Watch Together relay
+```
+
+The browser preview talks to real addons through a small proxy in `ui/dev.ts` (the Rust `http_fetch` command does this in the app). In the browser, downloads and mpv are simulated (`?mpv` enables a pretend mpv, `?mpv&dock` opens a pretend session) and hosting a room needs the desktop app. `?seed=demo` fills a fresh profile from live catalogs.
+
+### Layout
+
+```
+crates/core/    GUI-free Rust: downloads, mpv remote, Watch Together relay, HTTP proxy, state file
+src-tauri/      Thin Tauri 2 shell that exposes the core as commands and events
+ui/src/         Preact UI: pages/, session.js (engines), tracker.js (progress, Simkl, rooms), bridge.js
+ui/styles/      Tokens, base, components, pages, player (see DESIGN.md)
+scripts/        fedora-deps.sh, install-local.sh, make-logo.py, shot.sh
+```
+
+## Watch together, in practice
+
+- Same network: the invite works as is. Fedora's firewall blocks incoming connections: `sudo firewall-cmd --add-port=8787/tcp` (add `--permanent` to keep it).
+- Over the internet: use Tailscale (swap its IP into the invite), forward the port, or run `aperture-relay` on a server behind a TLS proxy for `wss://`.
+- Clocks are never compared between machines: every state carries its age by the relay's own clock.
+- Each person picks their own stream, so the file just has to be the same length. Hosts can share their stream URL with "Follow".
+
+## What was verified, and what wasn't
+
+Verified here: Rust core (downloads including pause/resume against a Range server, mpv IPC against a fake mpv socket, the relay), the UI (unit tests, WCAG contrast for every theme, headless-browser inspection), your three addons end to end (catalogs, metadata, similar titles, 9 real streams parsed), and Watch Together between a scripted viewer and the app.
+
+**Not verified:** the Tauri shell itself. WebKitGTK headers aren't installed on the dev machine and there was no sudo, so `src-tauri` is written against the Tauri 2 API but has not been compiled. Expect a small fix or two on first build. Real mpv, live Simkl calls (no client ID) and torrent streams were also not exercised. Torrents are out of scope.

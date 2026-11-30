@@ -1,0 +1,85 @@
+/* ---------- built-in player ---------- */
+.player { position: fixed; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr); background: #000; color: #fff; z-index: 100; }
+.player.with-chat { grid-template-columns: minmax(0, 1fr) 320px; }
+.stage { position: relative; min-width: 0; overflow: hidden; background: #000; }
+.stage video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
+video::cue { font-size: var(--cue-size); background: rgb(0 0 0 / 0.72); color: #fff; font-family: var(--font); }
+.player.idle { cursor: none; }
+.p-top, .p-bottom { position: absolute; left: 0; right: 0; z-index: 3; transition: opacity 200ms var(--ease-out); }
+.p-top { top: 0; display: flex; align-items: center; gap: 12px; padding: 16px 22px 56px; background: linear-gradient(to bottom, rgb(0 0 0 / 0.75), transparent); } /* taste-skill-ignore: neutral scrim over artwork */
+.p-bottom { bottom: 0; padding: 56px 22px 16px; background: linear-gradient(to top, rgb(0 0 0 / 0.82), transparent); } /* taste-skill-ignore: neutral scrim over artwork */
+.player.idle .p-top, .player.idle .p-bottom { opacity: 0; pointer-events: none; }
+.p-top .icon-btn, .p-bottom .icon-btn { color: #fff; }
+@media (hover: hover) and (pointer: fine) { .p-top .icon-btn:hover, .p-bottom .icon-btn:hover:not(:disabled) { background: rgb(255 255 255 / 0.16); color: #fff; } }
+.p-bottom .icon-btn.on { background: rgb(255 255 255 / 0.2); }
+.p-title { display: grid; min-width: 0; flex: 1; } .p-title b { font-size: var(--fs-section); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .p-title span { color: rgb(255 255 255 / 0.75); }
+.live-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: rgb(255 255 255 / 0.14); font-weight: 500; }
+
+.seek { position: relative; height: 22px; display: flex; align-items: center; cursor: pointer; touch-action: none; margin-bottom: 6px; }
+.seek-track { position: relative; width: 100%; height: 4px; border-radius: 2px; background: rgb(255 255 255 / 0.25); overflow: hidden; transition: height 120ms var(--ease-out); }
+.seek:hover .seek-track, .seek:focus-visible .seek-track { height: 6px; }
+.seek-buf { position: absolute; inset: 0 auto 0 0; background: rgb(255 255 255 / 0.28); }
+.seek-played { position: absolute; inset: 0 auto 0 0; background: var(--accent); }
+.seek-thumb { position: absolute; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: #fff; transform: scale(0.6); opacity: 0; transition: transform 120ms var(--ease-out), opacity 120ms var(--ease-out); }
+.seek:hover .seek-thumb, .seek:focus-visible .seek-thumb { transform: scale(1); opacity: 1; }
+.seek-tip { position: absolute; bottom: 26px; transform: translateX(-50%); padding: 3px 8px; border-radius: 6px; background: rgb(0 0 0 / 0.85); font-size: var(--fs-small); font-weight: 500; pointer-events: none; }
+
+.p-row { display: flex; align-items: center; gap: 2px; }
+.p-time { margin-left: 8px; font-weight: 500; white-space: nowrap; }
+.p-time .muted { color: rgb(255 255 255 / 0.7); }
+.vol { display: inline-flex; align-items: center; }
+.vol input { width: 0; opacity: 0; transition: width 180ms var(--ease-out), opacity 150ms var(--ease-out); accent-color: #fff; }
+.vol:hover input, .vol:focus-within input { width: 84px; opacity: 1; margin: 0 8px; }
+.menu-anchor, .badge-wrap { position: relative; display: inline-flex; }
+.p-menu, .dock-menu { position: absolute; right: 0; bottom: 44px; min-width: 200px; max-height: 320px; overflow-y: auto; padding: 8px; background: var(--raised); border-radius: 16px; box-shadow: var(--float); transform-origin: bottom right; animation: menu-in 150ms var(--ease-out); z-index: 5; } /* taste-skill-ignore: floating layer */
+.p-menu.narrow, .dock-menu.narrow { min-width: 96px; }
+@keyframes menu-in { from { opacity: 0; transform: scale(0.96); } }
+.p-menu button, .dock-menu button { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; height: 34px; padding: 0 12px; border-radius: 10px; font-weight: 500; text-align: left; color: var(--text); white-space: nowrap; }
+.p-menu button small { color: var(--muted); font-weight: 400; }
+.p-menu button[aria-checked="true"], .dock-menu button[aria-checked="true"] { background: var(--control); }
+@media (hover: hover) and (pointer: fine) { .p-menu button:hover, .dock-menu button:hover { background: var(--control); } }
+.p-menu-note, .dock-menu-note { padding: 8px 12px; color: var(--muted); }
+.dot { position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.p-spinner { position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px; border: 3px solid rgb(255 255 255 / 0.25); border-top-color: #fff; border-radius: 50%; animation: spin 0.7s linear infinite; z-index: 2; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.p-error, .p-next { position: absolute; z-index: 4; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(480px, 90%); display: grid; gap: 12px; padding: 22px; border-radius: var(--r-card); background: var(--raised); }
+.p-error p, .p-next p { margin: 0; color: var(--muted); }
+.p-next { top: auto; bottom: 120px; left: auto; right: 22px; transform: none; width: 340px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; }
+.chat { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 12px; padding: 16px; background: var(--ground); color: var(--text); border-left: 1px solid var(--border); min-height: 0; } /* taste-skill-ignore: shell rule, specified by the true-black-flat sheet */
+.chat header { display: flex; justify-content: space-between; align-items: center; } .chat h2 { font-size: var(--fs-body); }
+.chat .peers { display: flex; flex-wrap: wrap; gap: 6px; }
+.peer { padding: 2px 10px; border-radius: 6px; background: var(--raised); font-size: var(--fs-small); font-weight: 500; } .peer.host { background: var(--text); color: var(--ground); }
+.chat form input { width: 100%; }
+.row-btns, .p-error .row, .p-next .row { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* ---------- Now Playing dock: Aperture as the remote for mpv ---------- */
+.dock {
+  position: fixed; z-index: 40; left: calc(var(--sidebar-w) + 14px); right: 14px; bottom: 14px; height: 76px;
+  display: grid; grid-template-columns: minmax(180px, 280px) minmax(0, 1fr) auto; align-items: center; gap: 20px;
+  padding: 0 14px 0 10px; background: var(--raised); border-radius: var(--r-card); box-shadow: var(--float); /* taste-skill-ignore: floating layer */
+  transition: transform 260ms var(--ease-drawer), opacity 200ms var(--ease-out);
+}
+@starting-style { .dock { transform: translateY(24px); opacity: 0; } }
+.dock-art { width: 42px; height: 58px; border-radius: 8px; overflow: hidden; background: var(--control); grid-column: 1; grid-row: 1; }
+.dock-art img { width: 100%; height: 100%; object-fit: cover; }
+.dock-meta { grid-column: 1; grid-row: 1; margin-left: 54px; min-width: 0; }
+.dock-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dock-sub { color: var(--muted); font-size: var(--fs-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dock-center { display: grid; gap: 2px; justify-items: center; min-width: 0; }
+.dock-buttons { display: flex; align-items: center; gap: 6px; }
+.dock .icon-btn { color: var(--text); }
+@media (hover: hover) and (pointer: fine) { .dock .icon-btn:hover:not(:disabled) { background: var(--control); } }
+.play-btn { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--text); color: var(--ground); transition: transform 160ms var(--ease-out); }
+.play-btn:active { transform: scale(0.94); }
+.dock-scrub { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 640px; }
+.dock .time { color: var(--muted); font-size: var(--fs-small); min-width: 42px; text-align: center; }
+.scrub { flex: 1; height: 18px; display: flex; align-items: center; cursor: pointer; touch-action: none; }
+.scrub-track { width: 100%; height: 4px; border-radius: 2px; background: var(--control); overflow: hidden; }
+.scrub:hover .scrub-track, .scrub:focus-visible .scrub-track { height: 6px; }
+.scrub-track { transition: height 120ms var(--ease-out); }
+.scrub-fill { height: 100%; background: var(--accent); }
+.dock-end { display: flex; align-items: center; gap: 2px; }
+.dock-end .live-chip { background: var(--control); margin-right: 6px; }
+.dock .dock-menu { bottom: 52px; }
+@media (max-width: 1180px) { .dock { grid-template-columns: minmax(120px, 200px) minmax(0, 1fr) auto; } }

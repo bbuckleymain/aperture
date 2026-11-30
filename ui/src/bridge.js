@@ -1,0 +1,248 @@
+// One interface for two worlds: the Tauri desktop shell, and a plain browser
+// (dev mode) where Rust-backed features are simulated or unavailable.
+import { uid } from "./util.js";
+
+const T = window.__TAURI__;
+export const isDesktop = !!(T && T.core);
+
+const invoke = async (cmd, args) => {
+  try {
+    return await T.core.invoke(cmd, args);
+  } catch (e) {
+    throw new Error(typeof e === "string" ? e : e?.message || String(e));
+  }
+};
+
+export async function http({ url, method = "GET", headers = {}, body, timeout = 15000 }) {
+  const payload = { url, method, headers, body: body ?? null, timeout_ms: timeout };
+  if (isDesktop) return invoke("http_fetch", { req: payload });
+  const r = await fetch("/__fetch", { method: "POST", body: JSON.stringify(payload) });
+  const j = await r.json();
+  if (j.error) throw new Error(j.error);
+  return j;
+}
+
+export async function httpJson(opts) {
+  const r = await http(opts);
+  if (r.status < 200 || r.status >= 300) {
+    const err = new Error(`HTTP ${r.status}`);
+    err.status = r.status;
+    err.body = r.body;
+    throw err;
+  }
+  try {
+    return JSON.parse(r.body);
+  } catch {
+    throw new Error("The server did not return valid JSON");
+  }
+}
+
+export const state = {
+  load: async () => {
+    if (isDesktop) return invoke("state_load");
+    // Dev-only: ?seed=demo loads sample data from the dev server (replaces saved state).
+    if (new URLSearchParams(location.search).get("seed") === "demo") {
+      return JSON.stringify(await (await fetch("/__seed")).json());
+    }
+    return localStorage.getItem("aperture.state");
+  },
+  save: async (text) => {
+    if (isDesktop) await invoke("state_save", { text });
+    else localStorage.setItem("aperture.state", text);
+  },
+};
+
+// ---------- downloads ----------
+
+const dlListeners = new Set();
+let mock = null;
+
+function emitMock() {
+  dlListeners.forEach((f) => f(mock.items.map((i) => ({ ...i }))));
+}
+
+function startMock() {
+  if (mock) return;
+  mock = { items: [], timer: setInterval(tickMock, 250) };
+}
+
+function tickMock() {
+  let changed = false;
+  for (const it of mock.items) {
+    if (it.status === "downloading") {
+      it.downloaded = Math.min(it.total, it.downloaded + 4_000_000);
+      it.speed = 16_000_000;
+      if (it.downloaded >= it.total) {
+        it.status = "done";
+        it.speed = 0;
+      }
+      changed = true;
+    }
+  }
+  const active = mock.items.filter((i) => i.status === "downloading").length;
+  for (const it of mock.items) {
+    if (it.status === "queued" && active < mock.max) {
+      it.status = "downloading";
+      changed = true;
+      break;
+    }
+  }
+  if (changed) emitMock();
+}
+
+export const downloads = {
+  async list() {
+    if (isDesktop) return invoke("downloads_list");
+    startMock();
+    return mock.items.map((i) => ({ ...i }));
+  },
+  async add(req) {
+    if (isDesktop) return invoke("downloads_add", { req });
+    startMock();
+    if (/\.m3u8(\?|$)/.test(req.url)) throw new Error("Playlist (HLS) streams can't be downloaded yet");
+    const it = {
+      id: uid(), url: req.url, title: req.title, filename: req.title + ".mp4", path: "",
+      total: 180_000_000, downloaded: 0, status: "queued", error: null, speed: 0,
+      added_at: Date.now(), meta: req.meta || {},
+    };
+    mock.max = mock.max || 2;
+    mock.items.push(it);
+    emitMock();
+    return it;
+  },
+  async act(cmd, id, extra = {}) {
+    if (isDesktop) return invoke("downloads_" + cmd, { id, ...extra });
+    startMock();
+    const it = mock.items.find((i) => i.id === id);
+    if (cmd === "pause" && it && ["downloading", "queued"].includes(it.status)) { it.status = "paused"; it.speed = 0; }
+    if (cmd === "resume" && it && ["paused", "failed", "canceled"].includes(it.status)) it.status = "queued";
+    if (cmd === "cancel" && it && it.status !== "done") { it.status = "canceled"; it.downloaded = 0; it.speed = 0; }
+    if (cmd === "remove") mock.items = mock.items.filter((i) => i.id !== id);
+    emitMock();
+  },
+  async clearFinished() {
+    if (isDesktop) return invoke("downloads_clear_finished");
+    startMock();
+    mock.items = mock.items.filter((i) => !["done", "canceled"].includes(i.status));
+    emitMock();
+  },
+  async config(dir, max) {
+    if (isDesktop) return invoke("downloads_config", { dir: dir || null, max: max ?? null });
+    startMock();
+    mock.max = max || 2;
+    return dir || "~/Videos/Aperture (browser preview, nothing is written)";
+  },
+  async onChange(cb) {
+    dlListeners.add(cb);
+    if (isDesktop) {
+      return T.event.listen("downloads", (e) => cb(e.payload));
+    }
+    return () => dlListeners.delete(cb);
+  },
+};
+
+// ---------- Watch Together hosting ----------
+
+export const relay = {
+  start: async (port) => {
+    if (!isDesktop) throw new Error("Hosting needs the desktop app. In the browser, run `bun run relay` and join it as a guest.");
+    return invoke("relay_start", { port });
+  },
+  stop: async () => (isDesktop ? invoke("relay_stop") : undefined),
+};
+
+// ---------- system ----------
+
+export const sys = {
+  openPath: (path) => (isDesktop ? invoke("open_path", { path }) : Promise.reject(new Error("Only available in the desktop app"))),
+  mpvAvailable: async () => (isDesktop ? invoke("mpv_available") : new URLSearchParams(location.search).has("mpv")),
+  assetUrl: (path) => (isDesktop ? T.core.convertFileSrc(path) : null),
+  async fullscreen(on) {
+    if (isDesktop && T.window) {
+      await T.window.getCurrentWindow().setFullscreen(on);
+      return;
+    }
+    if (on) await document.documentElement.requestFullscreen?.();
+    else if (document.fullscreenElement) await document.exitFullscreen();
+  },
+  copy: async (text) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+};
+
+// ---------- mpv (external player we remote-control) ----------
+
+const mpvListeners = new Set();
+let mpvMock = null;
+
+function emitMpv(ev) {
+  mpvListeners.forEach((f) => f(ev));
+}
+
+/** Browser dev mode: a pretend mpv so the Now Playing dock can be built and tested. */
+function mockMpv(start, title) {
+  mpvMock?.stop();
+  const m = { pos: start || 0, dur: 6480, paused: false, speed: 1, volume: 100, timer: null };
+  const tracks = [
+    { id: 1, kind: "audio", lang: "eng", title: "Atmos", codec: "eac3", selected: true, external: false },
+    { id: 2, kind: "audio", lang: "jpn", title: "Stereo", codec: "aac", selected: false, external: false },
+    { id: 1, kind: "sub", lang: "eng", title: "SDH", codec: "subrip", selected: false, external: false },
+    { id: 2, kind: "sub", lang: "spa", title: null, codec: "subrip", selected: false, external: false },
+  ];
+  const state = () => emitMpv({ kind: "state", pos: m.pos, dur: m.dur, paused: m.paused, speed: m.speed, volume: m.volume, seeking: false });
+  m.timer = setInterval(() => {
+    if (!m.paused) m.pos = Math.min(m.dur, m.pos + 0.25 * m.speed);
+    state();
+    if (m.pos >= m.dur) {
+      emitMpv({ kind: "end", reason: "eof" });
+      m.stop();
+    }
+  }, 250);
+  m.stop = () => {
+    clearInterval(m.timer);
+    mpvMock = null;
+    emitMpv({ kind: "closed" });
+  };
+  m.set = (k, v) => {
+    if (k === "paused") m.paused = v;
+    if (k === "pos") m.pos = Math.max(0, Math.min(m.dur, v));
+    if (k === "speed") m.speed = v;
+    if (k === "volume") m.volume = v;
+    if (k === "track") {
+      tracks.filter((t) => t.kind === v.kind).forEach((t) => (t.selected = t.id === v.id));
+      emitMpv({ kind: "tracks", tracks: tracks.map((t) => ({ ...t })) });
+    }
+    state();
+  };
+  mpvMock = m;
+  setTimeout(() => {
+    emitMpv({ kind: "tracks", tracks: tracks.map((t) => ({ ...t })) });
+    state();
+  }, 300);
+  void title;
+}
+
+export const mpv = {
+  async play({ url, title, start = 0, subtitles = [] }) {
+    if (isDesktop) return invoke("mpv_play", { url, title, start, subtitles });
+    if (!new URLSearchParams(location.search).has("mpv")) throw new Error("mpv needs the desktop app");
+    mockMpv(start, title);
+  },
+  pause: (paused) => (isDesktop ? invoke("mpv_pause", { paused }) : mpvMock?.set("paused", paused)),
+  seek: (secs) => (isDesktop ? invoke("mpv_seek", { secs }) : mpvMock?.set("pos", secs)),
+  speed: (speed) => (isDesktop ? invoke("mpv_speed", { speed }) : mpvMock?.set("speed", speed)),
+  volume: (volume) => (isDesktop ? invoke("mpv_volume", { volume }) : mpvMock?.set("volume", volume)),
+  track: (kind, id) => (isDesktop ? invoke("mpv_track", { kind, id }) : mpvMock?.set("track", { kind, id })),
+  subAdd: (url, title, lang) => (isDesktop ? invoke("mpv_sub_add", { url, title, lang }) : undefined),
+  quit: () => (isDesktop ? invoke("mpv_quit") : mpvMock?.stop()),
+  async onEvent(cb) {
+    mpvListeners.add(cb);
+    if (isDesktop) return T.event.listen("mpv", (e) => cb(e.payload));
+    return () => mpvListeners.delete(cb);
+  },
+};

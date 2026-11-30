@@ -1,0 +1,25 @@
+[package]
+name = "aperture"
+version = "0.1.0"
+description = "A native Linux client for Stremio-compatible addons"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset"] }
+aperture-core = { path = "../crates/core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net"] }
+
+# Stand-alone: the shell is built separately from the core workspace because
+# it needs WebKitGTK development packages.
+[workspace]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

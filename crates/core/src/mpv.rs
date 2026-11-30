@@ -1,0 +1,326 @@
+//! mpv remote control over its JSON IPC socket.
+//!
+//! WebKitGTK can't decode much of what debrid addons serve (HEVC, DD+/Atmos,
+//! Dolby Vision in MKV), so mpv is the main player. We start it with
+//! `--input-ipc-server`, watch its properties (position, pause, tracks) and send
+//! it commands. That keeps resume, Simkl scrobbling and Watch Together working
+//! even though the picture is in mpv's own window.
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
+use tokio::sync::mpsc;
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Track {
+    pub id: i64,
+    pub kind: String,
+    pub lang: Option<String>,
+    pub title: Option<String>,
+    pub codec: Option<String>,
+    pub selected: bool,
+    pub external: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MpvEvent {
+    /// Position, duration and flags. Position updates are limited to ~4 per second.
+    State {
+        pos: f64,
+        dur: f64,
+        paused: bool,
+        speed: f64,
+        volume: f64,
+        seeking: bool,
+    },
+    Tracks {
+        tracks: Vec<Track>,
+    },
+    /// The file finished (`eof`), was stopped, or failed (`error`).
+    End {
+        reason: String,
+    },
+    /// mpv exited or the socket closed.
+    Closed,
+}
+
+pub type EventSink = Arc<dyn Fn(MpvEvent) + Send + Sync>;
+
+#[derive(Clone)]
+pub struct MpvHandle {
+    tx: mpsc::UnboundedSender<String>,
+    socket: PathBuf,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct PlayOptions {
+    pub url: String,
+    pub title: String,
+    pub start: f64,
+    /// External subtitle URLs to load alongside the file.
+    pub subtitles: Vec<String>,
+}
+
+#[derive(Default)]
+struct Live {
+    pos: f64,
+    dur: f64,
+    paused: bool,
+    speed: f64,
+    volume: f64,
+    seeking: bool,
+}
+
+impl MpvHandle {
+    pub fn command(&self, args: Vec<Value>) {
+        let _ = self.tx.send(json!({ "command": args }).to_string());
+    }
+    pub fn set_pause(&self, paused: bool) {
+        self.command(vec![json!("set_property"), json!("pause"), json!(paused)]);
+    }
+    pub fn seek_to(&self, secs: f64) {
+        self.command(vec![json!("seek"), json!(secs.max(0.0)), json!("absolute")]);
+    }
+    pub fn set_speed(&self, speed: f64) {
+        self.command(vec![
+            json!("set_property"),
+            json!("speed"),
+            json!(speed.clamp(0.25, 4.0)),
+        ]);
+    }
+    pub fn set_volume(&self, vol: f64) {
+        self.command(vec![
+            json!("set_property"),
+            json!("volume"),
+            json!(vol.clamp(0.0, 130.0)),
+        ]);
+    }
+    /// `kind` is "audio" or "sub"; `id` 0 turns subtitles off.
+    pub fn select_track(&self, kind: &str, id: i64) {
+        let prop = if kind == "audio" { "aid" } else { "sid" };
+        let value = if id <= 0 { json!("no") } else { json!(id) };
+        self.command(vec![json!("set_property"), json!(prop), value]);
+    }
+    pub fn add_subtitle(&self, url: &str, title: &str, lang: &str) {
+        self.command(vec![
+            json!("sub-add"),
+            json!(url),
+            json!("select"),
+            json!(title),
+            json!(lang),
+        ]);
+    }
+    pub fn quit(&self) {
+        self.command(vec![json!("quit")]);
+    }
+    pub fn socket_path(&self) -> &Path {
+        &self.socket
+    }
+}
+
+fn parse_tracks(list: &Value) -> Vec<Track> {
+    list.as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|t| {
+                    let kind = t.get("type")?.as_str()?.to_string();
+                    if kind != "audio" && kind != "sub" {
+                        return None;
+                    }
+                    Some(Track {
+                        id: t.get("id")?.as_i64()?,
+                        kind,
+                        lang: t.get("lang").and_then(|v| v.as_str()).map(String::from),
+                        title: t.get("title").and_then(|v| v.as_str()).map(String::from),
+                        codec: t.get("codec").and_then(|v| v.as_str()).map(String::from),
+                        selected: t.get("selected").and_then(|v| v.as_bool()).unwrap_or(false),
+                        external: t.get("external").and_then(|v| v.as_bool()).unwrap_or(false),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Connect to an mpv IPC socket that already exists (or will within `wait`).
+pub async fn connect(socket: &Path, wait: Duration, sink: EventSink) -> Result<MpvHandle, String> {
+    let deadline = Instant::now() + wait;
+    let stream = loop {
+        match UnixStream::connect(socket).await {
+            Ok(s) => break s,
+            Err(e) if Instant::now() < deadline => {
+                let _ = e;
+                tokio::time::sleep(Duration::from_millis(80)).await;
+            }
+            Err(e) => return Err(format!("could not reach mpv: {e}")),
+        }
+    };
+    let (read_half, mut write_half) = stream.into_split();
+    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+
+    // Subscribe to everything the UI needs.
+    for (i, prop) in [
+        "time-pos",
+        "duration",
+        "pause",
+        "speed",
+        "volume",
+        "seeking",
+        "track-list",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let _ = tx.send(json!({ "command": ["observe_property", i + 1, prop] }).to_string());
+    }
+
+    tokio::spawn(async move {
+        while let Some(line) = rx.recv().await {
+            if write_half.write_all(line.as_bytes()).await.is_err()
+                || write_half.write_all(b"\n").await.is_err()
+            {
+                break;
+            }
+        }
+    });
+
+    let handle = MpvHandle {
+        tx,
+        socket: socket.to_path_buf(),
+    };
+    let live = Arc::new(Mutex::new(Live {
+        speed: 1.0,
+        volume: 100.0,
+        ..Default::default()
+    }));
+    tokio::spawn(async move {
+        let mut lines = BufReader::new(read_half).lines();
+        let mut last_emit = Instant::now() - Duration::from_secs(1);
+        while let Ok(Some(line)) = lines.next_line().await {
+            let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            match v.get("event").and_then(|e| e.as_str()) {
+                Some("property-change") => {
+                    let name = v.get("name").and_then(|n| n.as_str()).unwrap_or("");
+                    let data = v.get("data").cloned().unwrap_or(Value::Null);
+                    if name == "track-list" {
+                        sink(MpvEvent::Tracks {
+                            tracks: parse_tracks(&data),
+                        });
+                        continue;
+                    }
+                    let snapshot = {
+                        let mut l = live.lock().unwrap();
+                        match name {
+                            "time-pos" => {
+                                if let Some(p) = data.as_f64() {
+                                    l.pos = p;
+                                }
+                            }
+                            "duration" => l.dur = data.as_f64().unwrap_or(l.dur),
+                            "pause" => l.paused = data.as_bool().unwrap_or(l.paused),
+                            "speed" => l.speed = data.as_f64().unwrap_or(l.speed),
+                            "volume" => l.volume = data.as_f64().unwrap_or(l.volume),
+                            "seeking" => l.seeking = data.as_bool().unwrap_or(false),
+                            _ => {}
+                        }
+                        MpvEvent::State {
+                            pos: l.pos,
+                            dur: l.dur,
+                            paused: l.paused,
+                            speed: l.speed,
+                            volume: l.volume,
+                            seeking: l.seeking,
+                        }
+                    };
+                    // Position ticks arrive at frame rate; everything else is rare, so send at once.
+                    if name != "time-pos" || last_emit.elapsed() >= Duration::from_millis(250) {
+                        last_emit = Instant::now();
+                        sink(snapshot);
+                    }
+                }
+                Some("end-file") => {
+                    let reason = v
+                        .get("reason")
+                        .and_then(|r| r.as_str())
+                        .unwrap_or("quit")
+                        .to_string();
+                    sink(MpvEvent::End { reason });
+                }
+                _ => {}
+            }
+        }
+        sink(MpvEvent::Closed);
+    });
+
+    Ok(handle)
+}
+
+/// Start mpv with an IPC socket and connect to it.
+pub async fn play(opts: PlayOptions, sink: EventSink) -> Result<MpvHandle, String> {
+    let socket = std::env::temp_dir().join(format!("aperture-mpv-{}.sock", uuid::Uuid::new_v4()));
+    let mut cmd = tokio::process::Command::new("mpv");
+    cmd.arg("--no-terminal")
+        .arg("--force-window=immediate")
+        .arg("--keep-open=no")
+        .arg("--save-position-on-quit=no")
+        .arg(format!("--input-ipc-server={}", socket.display()))
+        .arg(format!("--force-media-title={}", opts.title));
+    if opts.start > 1.0 {
+        cmd.arg(format!("--start={:.1}", opts.start));
+    }
+    for s in &opts.subtitles {
+        cmd.arg(format!("--sub-file={s}"));
+    }
+    cmd.arg("--").arg(&opts.url);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    cmd.kill_on_drop(false);
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("could not start mpv ({e}). Install it with: sudo dnf install mpv"))?;
+
+    let sink_after = sink.clone();
+    let socket_for_cleanup = socket.clone();
+    let handle = match connect(&socket, Duration::from_secs(6), sink).await {
+        Ok(h) => h,
+        Err(e) => {
+            let _ = child.kill().await;
+            return Err(e);
+        }
+    };
+    tokio::spawn(async move {
+        let _ = child.wait().await;
+        let _ = std::fs::remove_file(&socket_for_cleanup);
+        sink_after(MpvEvent::Closed);
+    });
+    Ok(handle)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tracks_keep_only_audio_and_subs() {
+        let list = json!([
+            {"id":1,"type":"video","codec":"hevc"},
+            {"id":1,"type":"audio","lang":"eng","title":"Atmos","codec":"eac3","selected":true},
+            {"id":2,"type":"sub","lang":"fre","external":true}
+        ]);
+        let t = parse_tracks(&list);
+        assert_eq!(t.len(), 2);
+        assert_eq!(t[0].kind, "audio");
+        assert!(t[0].selected);
+        assert!(t[1].external);
+        assert_eq!(t[1].title, None);
+    }
+}

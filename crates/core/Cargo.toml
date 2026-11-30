@@ -1,0 +1,27 @@
+[package]
+name = "aperture-core"
+version = "0.1.0"
+edition = "2021"
+description = "GUI-free core for Aperture: download manager, Watch Together relay, HTTP proxy, helpers"
+license = "GPL-3.0-or-later"
+
+[lib]
+name = "aperture_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "aperture-relay"
+path = "src/bin/relay.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "fs", "io-util", "process", "signal"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "gzip", "brotli", "deflate"] }
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio-tungstenite = "0.24"
+uuid = { version = "1", features = ["v4"] }
+log = "0.4"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }

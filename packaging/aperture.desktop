@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Aperture
+GenericName=Media browser
+Comment=Stremio-addon client for Linux
+Exec=aperture
+Icon=aperture
+Terminal=false
+Categories=AudioVideo;Video;Player;
+StartupWMClass=aperture

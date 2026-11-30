@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = ["crates/core"]
+# The Tauri shell needs WebKitGTK dev packages, so it builds on its own.
+exclude = ["src-tauri"]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

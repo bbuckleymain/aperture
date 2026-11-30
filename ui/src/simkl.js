@@ -1,0 +1,264 @@
+// Simkl sync: PIN login, pull history/watchlist, push watched, scrobble.
+// You need a Simkl "client id": create an app at https://simkl.com/settings/developer
+import { httpJson } from "./bridge.js";
+import { getApp, mutate } from "./store.js";
+import { parseVideoId } from "./util.js";
+
+const API = "https://api.simkl.com";
+
+const cfg = () => getApp().settings.simkl;
+export const isLinked = () => !!cfg().token && !!cfg().clientId;
+
+function headers(withAuth = true) {
+  const s = cfg();
+  const h = { "Content-Type": "application/json", "simkl-api-key": s.clientId };
+  if (withAuth && s.token) h.Authorization = `Bearer ${s.token}`;
+  return h;
+}
+
+async function call(path, { method = "GET", body, auth = true } = {}) {
+  return httpJson({
+    url: API + path,
+    method,
+    headers: headers(auth),
+    body: body ? JSON.stringify(body) : undefined,
+    timeout: 25000,
+  });
+}
+
+// ---- login (PIN flow) ----
+
+export async function startPin(clientId) {
+  const r = await httpJson({
+    url: `${API}/oauth/pin?client_id=${encodeURIComponent(clientId)}`,
+    headers: { "simkl-api-key": clientId },
+  });
+  if (!r.user_code) throw new Error("Simkl did not return a code. Check the client ID.");
+  return r; // {user_code, verification_url, expires_in, interval}
+}
+
+/** Resolves with the token, or null if the code expired or `signal.aborted`. */
+export async function waitForPin(clientId, pin, signal) {
+  const deadline = Date.now() + (pin.expires_in || 900) * 1000;
+  const every = Math.max(3, pin.interval || 5) * 1000;
+  while (Date.now() < deadline && !signal?.aborted) {
+    await new Promise((r) => setTimeout(r, every));
+    if (signal?.aborted) return null;
+    try {
+      const r = await httpJson({
+        url: `${API}/oauth/pin/${encodeURIComponent(pin.user_code)}?client_id=${encodeURIComponent(clientId)}`,
+        headers: { "simkl-api-key": clientId },
+      });
+      if (r.result === "OK" && r.access_token) return r.access_token;
+    } catch {
+      /* keep polling; transient network errors are normal */
+    }
+  }
+  return null;
+}
+
+export async function saveLogin(clientId, token) {
+  mutate((s) => {
+    s.settings.simkl.clientId = clientId;
+    s.settings.simkl.token = token;
+  });
+  try {
+    const me = await call("/users/settings", { method: "POST", body: {} });
+    mutate((s) => (s.settings.simkl.user = me?.user?.name || ""));
+  } catch {
+    /* name is cosmetic */
+  }
+}
+
+export function logout() {
+  mutate((s) => {
+    s.settings.simkl.token = "";
+    s.settings.simkl.user = "";
+    s.settings.simkl.pending = [];
+  });
+}
+
+// ---- push (queue + flush) ----
+
+function toOp(op, type, videoId) {
+  const p = parseVideoId(videoId);
+  return { op, type, id: p.id, season: p.season, episode: p.episode };
+}
+
+export function queueWatched(add, type, videoId) {
+  if (!isLinked() || !/^tt\d+/.test(parseVideoId(videoId).id)) return;
+  mutate((s) => {
+    const q = s.settings.simkl.pending;
+    // A later op for the same thing replaces an earlier one.
+    const next = toOp(add ? "add" : "remove", type, videoId);
+    const same = (o) => o.type === next.type && o.id === next.id && o.season === next.season && o.episode === next.episode;
+    s.settings.simkl.pending = [...q.filter((o) => !same(o)), next];
+  });
+}
+
+export function buildHistoryBodies(ops) {
+  const bodies = { add: { movies: [], shows: [] }, remove: { movies: [], shows: [] } };
+  const shows = { add: new Map(), remove: new Map() };
+  for (const o of ops) {
+    const b = bodies[o.op];
+    if (o.type === "movie") b.movies.push({ ids: { imdb: o.id } });
+    else if (o.season != null) {
+      const m = shows[o.op];
+      if (!m.has(o.id)) m.set(o.id, new Map());
+      const seasons = m.get(o.id);
+      if (!seasons.has(o.season)) seasons.set(o.season, []);
+      seasons.get(o.season).push({ number: o.episode });
+    }
+  }
+  for (const op of ["add", "remove"]) {
+    for (const [imdb, seasons] of shows[op]) {
+      bodies[op].shows.push({
+        ids: { imdb },
+        seasons: [...seasons].map(([number, episodes]) => ({ number, episodes })),
+      });
+    }
+  }
+  return bodies;
+}
+
+export async function flushPending() {
+  if (!isLinked()) return 0;
+  const ops = [...cfg().pending];
+  if (!ops.length) return 0;
+  const bodies = buildHistoryBodies(ops);
+  const send = async (path, body) => {
+    if (body.movies.length || body.shows.length) await call(path, { method: "POST", body });
+  };
+  await send("/sync/history", bodies.add);
+  await send("/sync/history/remove", bodies.remove);
+  mutate((s) => (s.settings.simkl.pending = s.settings.simkl.pending.slice(ops.length)));
+  return ops.length;
+}
+
+export async function addToWatchlist(meta) {
+  if (!isLinked() || !/^tt\d+/.test(meta.id)) return;
+  const key = meta.type === "movie" ? "movies" : "shows";
+  await call("/sync/add-to-list", { method: "POST", body: { [key]: [{ to: "plantowatch", ids: { imdb: meta.id } }] } });
+}
+
+// ---- pull ----
+
+const posterUrl = (p) => (p ? `https://simkl.in/posters/${p}_m.jpg` : "");
+
+/** Returns a summary; merges into local state without deleting anything local. */
+export async function pull() {
+  const first = !cfg().lastSync;
+  const q = new URLSearchParams({ episode_watched_at: "yes", extended: "full" });
+  if (!first) q.set("date_from", new Date(cfg().lastSync - 60_000).toISOString());
+  const data = await call(`/sync/all-items/?${q}`);
+  const summary = { movies: 0, episodes: 0, planned: 0, skipped: 0 };
+
+  mutate((s) => {
+    const watchlistId = "simkl-watchlist";
+    const ensureShelf = () => {
+      let c = s.collections.find((x) => x.id === watchlistId);
+      if (!c) {
+        c = { id: watchlistId, name: "Simkl watchlist", color: 3, items: [], pinned: false, sort: "recent" };
+        s.collections.push(c);
+      }
+      return c;
+    };
+    const stamp = (v) => (v ? Date.parse(v) || Date.now() : Date.now());
+
+    for (const entry of data?.movies || []) {
+      const m = entry.movie || {};
+      const imdb = m.ids?.imdb;
+      if (!imdb) {
+        summary.skipped++;
+        continue;
+      }
+      if (entry.status === "completed") {
+        const k = `movie:${imdb}`;
+        if (!s.watched[k]) {
+          s.watched[k] = stamp(entry.last_watched_at);
+          summary.movies++;
+        }
+      } else if (entry.status === "plantowatch") {
+        const key = `movie:${imdb}`;
+        s.library[key] ||= { type: "movie", id: imdb, name: m.title, year: m.year, poster: posterUrl(m.poster), addedAt: Date.now() };
+        const c = ensureShelf();
+        if (!c.items.includes(key)) {
+          c.items.push(key);
+          summary.planned++;
+        }
+      }
+    }
+    for (const entry of [...(data?.shows || []), ...(data?.anime || [])]) {
+      const sh = entry.show || entry.anime || {};
+      const imdb = sh.ids?.imdb;
+      if (!imdb) {
+        summary.skipped++;
+        continue;
+      }
+      for (const season of entry.seasons || []) {
+        for (const ep of season.episodes || []) {
+          const k = `series:${imdb}:${season.number}:${ep.number}`;
+          if (!s.watched[k]) {
+            s.watched[k] = stamp(ep.watched_at);
+            summary.episodes++;
+          }
+        }
+      }
+      if (entry.status === "plantowatch") {
+        const key = `series:${imdb}`;
+        s.library[key] ||= { type: "series", id: imdb, name: sh.title, year: sh.year, poster: posterUrl(sh.poster), addedAt: Date.now() };
+        const c = ensureShelf();
+        if (!c.items.includes(key)) {
+          c.items.push(key);
+          summary.planned++;
+        }
+      }
+    }
+    s.settings.simkl.lastSync = Date.now();
+  });
+  return summary;
+}
+
+export async function syncNow() {
+  const pushed = await flushPending();
+  const pulled = await pull();
+  return { pushed, ...pulled };
+}
+
+// ---- scrobble ----
+
+export function scrobbleBody(meta, progress) {
+  const p = parseVideoId(meta.videoId);
+  const pct = Math.max(0, Math.min(100, Math.round(progress * 10) / 10));
+  if (meta.type === "movie") return { progress: pct, movie: { ids: { imdb: p.id } } };
+  if (p.season == null) return null;
+  return { progress: pct, show: { ids: { imdb: p.id } }, episode: { season: p.season, number: p.episode } };
+}
+
+/** action: start | pause | stop. Resolves true if Simkl accepted it. */
+export async function scrobble(action, meta, progress) {
+  if (!isLinked() || !cfg().autoScrobble) return false;
+  if (!/^tt\d+/.test(parseVideoId(meta.videoId).id)) return false;
+  const body = scrobbleBody(meta, progress);
+  if (!body) return false;
+  try {
+    await call(`/scrobble/${action}`, { method: "POST", body });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Called when a title finishes, when the player closes and when the app quits.
+ * "full" pushes then pulls; "push" only flushes the queue (fast, used on quit).
+ */
+export async function autoSync(mode = "full") {
+  if (!isLinked() || !cfg().autoSync) return null;
+  try {
+    return mode === "push" ? { pushed: await flushPending() } : await syncNow();
+  } catch (e) {
+    console.warn("Simkl auto-sync failed; it will retry next time", e);
+    return null;
+  }
+}

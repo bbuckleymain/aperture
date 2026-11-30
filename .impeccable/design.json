@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-30T22:30:00Z",
+  "title": "Design System: Aperture",
+  "extensions": {
+    "colorMeta": {
+      "ground": { "role": "neutral", "displayName": "Dark room", "canonical": "#000000", "tonalRamp": ["#000000", "#0a0a0a", "#111111", "#1a1a1a", "#2a2a2a", "#444444", "#949494", "#ffffff"] },
+      "data-teal": { "role": "accent", "displayName": "Data teal", "canonical": "oklch(0.8 0.13 183)", "tonalRamp": ["oklch(0.2 0.04 183)", "oklch(0.3 0.06 183)", "oklch(0.4 0.08 183)", "oklch(0.5 0.1 183)", "oklch(0.6 0.12 183)", "oklch(0.7 0.13 183)", "oklch(0.8 0.13 183)", "oklch(0.92 0.06 183)"] }
+    },
+    "typographyMeta": {
+      "title": { "displayName": "Page title", "purpose": "One per screen, 20px 600." },
+      "detail": { "displayName": "Film title", "purpose": "A title's own page and the featured card, 28px 600." }
+    },
+    "shadows": [
+      { "name": "float", "value": "0 12px 32px -8px rgb(0 0 0 / 0.6), 0 2px 8px rgb(0 0 0 / 0.35)", "purpose": "Only for floating layers: popover, toast, Now Playing dock." }
+    ],
+    "motion": [
+      { "name": "ease-out", "value": "cubic-bezier(0.23, 1, 0.32, 1)", "purpose": "Entering, hover, press." },
+      { "name": "ease-in-out", "value": "cubic-bezier(0.77, 0, 0.175, 1)", "purpose": "Movement on screen." },
+      { "name": "ease-drawer", "value": "cubic-bezier(0.32, 0.72, 0, 1)", "purpose": "The Now Playing dock." }
+    ],
+    "breakpoints": [{ "name": "narrow", "value": "760px" }, { "name": "compact", "value": "1100px" }]
+  },
+  "components": [
+    {
+      "name": "Primary Button", "kind": "button", "refersTo": "button-primary",
+      "description": "The one main action per view, made primary by inversion.",
+      "html": "<button class=\"ds-btn-primary\">Play</button>",
+      "css": ".ds-btn-primary{height:36px;padding:0 16px;border-radius:999px;border:0;background:#fff;color:#000;font:600 14px Inter,system-ui,sans-serif;cursor:pointer;transition:transform 160ms cubic-bezier(.23,1,.32,1)}.ds-btn-primary:hover{background:#e6e6e6}.ds-btn-primary:active{transform:scale(.97)}.ds-btn-primary:focus-visible{outline:2px solid #fff;outline-offset:2px}"
+    },
+    {
+      "name": "Outline Button", "kind": "button", "refersTo": "button-outline",
+      "description": "Every other action.",
+      "html": "<button class=\"ds-btn-outline\">Add to library</button>",
+      "css": ".ds-btn-outline{height:36px;padding:0 16px;border-radius:999px;border:0;background:transparent;color:#fff;box-shadow:inset 0 0 0 1px #444;font:500 14px Inter,system-ui,sans-serif;cursor:pointer;transition:transform 160ms cubic-bezier(.23,1,.32,1),background-color 150ms}.ds-btn-outline:hover{background:#111}.ds-btn-outline:active{transform:scale(.97)}.ds-btn-outline:focus-visible{outline:2px solid #fff;outline-offset:2px}"
+    },
+    {
+      "name": "Search", "kind": "input", "refersTo": "input",
+      "description": "Top-bar search pill.",
+      "html": "<label class=\"ds-search\"><input placeholder=\"Search your addons\" aria-label=\"Search\"></label>",
+      "css": ".ds-search{display:flex;align-items:center;height:40px;padding:0 14px;border-radius:999px;background:#111;color:#949494}.ds-search input{flex:1;background:none;border:0;outline:0;color:#fff;font:400 14px Inter,system-ui,sans-serif}.ds-search:focus-within{box-shadow:inset 0 0 0 1px #444;color:#fff}"
+    },
+    {
+      "name": "Stream Tag", "kind": "chip", "refersTo": "panel",
+      "description": "Codec, HDR and audio facts on a stream row. Cached is the only teal one.",
+      "html": "<span class=\"ds-tag ok\">Cached</span> <span class=\"ds-tag\">HEVC</span> <span class=\"ds-tag\">Atmos</span>",
+      "css": ".ds-tag{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:6px;background:#2a2a2a;color:#fff;font:500 11px Inter,system-ui,sans-serif}.ds-tag.ok{background:transparent;color:oklch(.8 .13 183);box-shadow:inset 0 0 0 1px oklch(.8 .13 183 / .55)}"
+    },
+    {
+      "name": "Continue Card", "kind": "card", "refersTo": "panel",
+      "description": "16:9 art with a 3px teal progress line.",
+      "html": "<div class=\"ds-continue\"><div class=\"ds-art\"><span class=\"ds-bar\"><i style=\"width:42%\"></i></span></div><b>Blade Runner 2099</b><small>S2 E4 · 30 min left</small></div>",
+      "css": ".ds-continue{width:292px;font:500 14px Inter,system-ui,sans-serif;color:#fff}.ds-art{position:relative;aspect-ratio:16/9;border-radius:12px;background:#111;overflow:hidden}.ds-bar{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgb(255 255 255/.22)}.ds-bar i{display:block;height:100%;background:oklch(.8 .13 183)}.ds-continue b{display:block;margin-top:8px}.ds-continue small{color:#949494;font-size:12px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Dark Room",
+    "overview": "Aperture is used in the evening, on a desktop, to pick something and watch it. The interface is the room around the screen: true black, nothing glowing, the artwork the only thing with colour.",
+    "keyCharacteristics": ["One ground, three lightness steps, no borders or shadows on cards", "White pill for the primary action, outlined pills for the rest", "One data hue, never on controls", "Identity tints for shelves and people", "The aperture iris as the only brand ornament"],
+    "rules": [
+      { "name": "The Data Colour Rule", "body": "If a thing is not a measurement or a live state, it is not teal.", "section": "colors" },
+      { "name": "The Identity Tint Rule", "body": "Shelf and person marks use a pale tint of one of six hues over the surface. They never appear on buttons or bars.", "section": "colors" }
+    ],
+    "dos": ["Do let posters carry colour and keep chrome neutral", "Do use the white pill once per view", "Do state which engine, addon and how many unsent changes", "Do print zeros as zeros"],
+    "donts": ["Don't put a hue on a button, tab or nav item", "Don't add shadows, glows or borders to cards at rest", "Don't use gradients except a neutral scrim under text on artwork", "Don't invent data"]
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "aperture",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun run ui/build.ts",
+    "dev": "bun run ui/build.ts --watch && bun run ui/dev.ts",
+    "serve": "bun run ui/dev.ts",
+    "relay": "cargo run -p aperture-core --bin aperture-relay --release",
+    "test": "bun test ui/test && cargo test -p aperture-core"
+  },
+  "dependencies": {
+    "hls.js": "^1.5.0",
+    "htm": "^3.1.1",
+    "preact": "^10.24.0"
+  }
+}

@@ -1,0 +1,12 @@
+node_modules/
+target/
+ui/dist/
+src-tauri/gen/
+src-tauri/target/
+.impeccable/mocks/
+.impeccable/review/
+.impeccable/live/
+.DS_Store
+.taste-skill/inspect*/
+.impeccable/review/
+*.log
