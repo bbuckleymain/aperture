@@ -185,8 +185,9 @@ function emitMpv(ev) {
 }
 
 /** Browser dev mode: a pretend mpv so the Now Playing dock can be built and tested. */
-function mockMpv(start, title) {
+function mockMpv(start, title, session) {
   mpvMock?.stop();
+  const emit = (e) => emitMpv({ ...e, session });
   const m = { pos: start || 0, dur: 6480, paused: false, speed: 1, volume: 100, timer: null };
   const tracks = [
     { id: 1, kind: "audio", lang: "eng", title: "Atmos", codec: "eac3", selected: true, external: false },
@@ -194,19 +195,19 @@ function mockMpv(start, title) {
     { id: 1, kind: "sub", lang: "eng", title: "SDH", codec: "subrip", selected: false, external: false },
     { id: 2, kind: "sub", lang: "spa", title: null, codec: "subrip", selected: false, external: false },
   ];
-  const state = () => emitMpv({ kind: "state", pos: m.pos, dur: m.dur, paused: m.paused, speed: m.speed, volume: m.volume, seeking: false });
+  const state = () => emit({ kind: "state", pos: m.pos, dur: m.dur, paused: m.paused, speed: m.speed, volume: m.volume, seeking: false });
   m.timer = setInterval(() => {
     if (!m.paused) m.pos = Math.min(m.dur, m.pos + 0.25 * m.speed);
     state();
     if (m.pos >= m.dur) {
-      emitMpv({ kind: "end", reason: "eof" });
+      emit({ kind: "end", reason: "eof" });
       m.stop();
     }
   }, 250);
   m.stop = () => {
     clearInterval(m.timer);
     mpvMock = null;
-    emitMpv({ kind: "closed" });
+    emit({ kind: "closed" });
   };
   m.set = (k, v) => {
     if (k === "paused") m.paused = v;
@@ -215,23 +216,23 @@ function mockMpv(start, title) {
     if (k === "volume") m.volume = v;
     if (k === "track") {
       tracks.filter((t) => t.kind === v.kind).forEach((t) => (t.selected = t.id === v.id));
-      emitMpv({ kind: "tracks", tracks: tracks.map((t) => ({ ...t })) });
+      emit({ kind: "tracks", tracks: tracks.map((t) => ({ ...t })) });
     }
     state();
   };
   mpvMock = m;
   setTimeout(() => {
-    emitMpv({ kind: "tracks", tracks: tracks.map((t) => ({ ...t })) });
+    emit({ kind: "tracks", tracks: tracks.map((t) => ({ ...t })) });
     state();
   }, 300);
   void title;
 }
 
 export const mpv = {
-  async play({ url, title, start = 0, subtitles = [] }) {
-    if (isDesktop) return invoke("mpv_play", { url, title, start, subtitles });
+  async play({ url, title, start = 0, subtitles = [], alang = "", slang = "", subMode = "foreign", session = 0 }) {
+    if (isDesktop) return invoke("mpv_play", { url, title, start, subtitles, alang, slang, subMode, session });
     if (!new URLSearchParams(location.search).has("mpv")) throw new Error("mpv needs the desktop app");
-    mockMpv(start, title);
+    mockMpv(start, title, session);
   },
   pause: (paused) => (isDesktop ? invoke("mpv_pause", { paused }) : mpvMock?.set("paused", paused)),
   seek: (secs) => (isDesktop ? invoke("mpv_seek", { secs }) : mpvMock?.set("pos", secs)),

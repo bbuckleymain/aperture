@@ -25,7 +25,7 @@ import { runExitHooks } from "./lifecycle.js";
 import { flushState } from "./store.js";
 
 // Dev only: handy in the browser console and for end-to-end checks.
-if (!bridge.isDesktop) window.__aperture = { together, live, A, simkl, session };
+if (!bridge.isDesktop) window.__aperture = { together, live, A, simkl, session, getApp, mutate };
 
 together.setToast((m) => toast(m, { kind: "error" }));
 

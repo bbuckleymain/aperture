@@ -46,6 +46,7 @@ const ICONS = {
   tv: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="m8 3 4 3 4-3"/>',
   sparkles: '<path d="M12 3v5M12 16v5M3 12h5M16 12h5"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/>',
+  list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/>',
   rewind: '<path d="M11 6v12L3 12zM21 6v12l-8-6z"/>',
   forward: '<path d="M13 6v12l8-6zM3 6v12l8-6z"/>',

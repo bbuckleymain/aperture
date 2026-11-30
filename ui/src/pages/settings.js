@@ -3,6 +3,7 @@ import { html, Icon, ago } from "../util.js";
 import { useApp, useLive, mutate, toast, getApp } from "../store.js";
 import { Button, Field, IconButton, Segmented, Switch } from "../components.js";
 import { THEMES, ACCENT_HUES, themeVars } from "../themes.js";
+import { QUALITY_OPTIONS } from "../pick.js";
 import { fetchManifest, normalizeUrl, clearAddonCache, CINEMETA, catalogsOf } from "../addons.js";
 import * as bridge from "../bridge.js";
 import * as simkl from "../simkl.js";
@@ -168,17 +169,44 @@ const LANGS = [["eng", "English"], ["spa", "Spanish"], ["fre", "French"], ["ger"
 function Playback() {
   const p = useApp().settings.player;
   const { mpv } = useLive();
+  const langs = html`${LANGS.map(([c, n]) => html`<option value=${c}>${n}</option>`)}`;
   return html`<div>
-    <h2>Playback</h2>
+    <h2>Choosing a stream</h2>
+    <div class="group">
+    <${Row} title="Pick the stream for me" hint="Play chooses the best stream from your addons. “Choose stream” still shows the full list.">
+      <${Switch} checked=${p.autoPick} label="Pick the stream for me" onChange=${(v) => set("player.autoPick", v)} />
+    </${Row}>
+    <${Row} title="Quality" hint="The best stream at or below this. If there is nothing that low, the lowest above it.">
+      <${Segmented} label="Quality" value=${p.quality} onChange=${(v) => set("player.quality", v)} options=${QUALITY_OPTIONS.map((o) => ({ value: o.value, label: o.value === "auto" ? "Best" : o.label }))} />
+    </${Row}>
+    <${Row} title="Prefer embedded subtitles" hint="Within the chosen quality, streams that carry subtitles (MSubs, Multi Subs…) come first. Burned-in subtitles never count.">
+      <${Switch} checked=${p.preferSubs} label="Prefer embedded subtitles" onChange=${(v) => set("player.preferSubs", v)} />
+    </${Row}>
+    <${Row} title="Keep the same source for a series" hint="Episodes reuse the last one's release and provider, then its provider and quality.">
+      <${Switch} checked=${p.reuseSource} label="Keep the same source for a series" onChange=${(v) => set("player.reuseSource", v)} />
+    </${Row}>
+    </div>
+
+    <h2>Audio and subtitles</h2>
+    <div class="group">
+    <${Row} title="Audio language" hint="Streams listing it rank higher, and mpv starts on that track. “Original” leaves the file's default.">
+      <select value=${p.audioLang} onChange=${(e) => set("player.audioLang", e.target.value)} aria-label="Audio language"><option value="original">Original</option>${langs}</select>
+    </${Row}>
+    <${Row} title="Subtitle language"><select value=${p.subLang} onChange=${(e) => set("player.subLang", e.target.value)} aria-label="Subtitle language">${langs}</select></${Row}>
+    <${Row} title="Subtitles" hint="“When needed” shows subtitles only if the audio isn't in your subtitle language. Full tracks beat forced or SDH ones, and a track you pick by hand is remembered for that series.">
+      <${Segmented} label="Subtitles" value=${p.subMode} onChange=${(v) => set("player.subMode", v)} options=${[{ value: "foreign", label: "When needed" }, { value: "always", label: "Always" }, { value: "off", label: "Off" }]} />
+    </${Row}>
+    </div>
+
+    <h2>Player</h2>
     <div class="group">
     <${Row} title="Player" hint=${mpv ? "Auto sends HEVC, Dolby Vision, Atmos and MKV streams to mpv, and everything else to the built-in player." : "mpv isn't installed, so everything plays in the built-in player. Most debrid streams need mpv."}>
       <${Segmented} label="Player" value=${p.engine} onChange=${(v) => set("player.engine", v)} options=${[{ value: "auto", label: "Auto" }, { value: "mpv", label: "mpv" }, { value: "builtin", label: "Built-in" }]} />
     </${Row}>
-    <${Row} title="Play next episode automatically" hint="Starts the next episode with the same addon when one ends."><${Switch} checked=${p.autoNext} label="Autoplay next" onChange=${(v) => set("player.autoNext", v)} /></${Row}>
-    <${Row} title="Preferred subtitle language" hint="Sorted first in the subtitle menu. Subtitles never turn on by themselves.">
-      <select value=${p.subLang} onChange=${(e) => set("player.subLang", e.target.value)} aria-label="Subtitle language">${LANGS.map(([c, n]) => html`<option value=${c}>${n}</option>`)}</select>
+    <${Row} title="Play next episode automatically" hint="Starts the next episode from the same source when one ends.">
+      <${Switch} checked=${p.autoNext} label="Autoplay next" onChange=${(v) => set("player.autoNext", v)} />
     </${Row}>
-    <${Row} title="External player" hint=${mpv ? "mpv found. It appears as a button in the player and on each stream." : "Install mpv for codecs the built-in player can't handle (HEVC, AC3, DTS)."}>
+    <${Row} title="mpv" hint=${mpv ? "Found. It starts from Aperture and is controlled from the Now Playing bar." : "Install it for codecs the built-in player can't handle (HEVC, AC3, DTS)."}>
       ${mpv ? html`<span class="pill ok">mpv ready</span>` : html`<code>sudo dnf install mpv</code>`}
     </${Row}>
     </div>

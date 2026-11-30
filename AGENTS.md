@@ -8,11 +8,13 @@ Native Linux desktop client for Stremio-compatible addons. Tauri 2 shell, Rust c
 - Tests: `bun test ui/test`, `cargo test -p aperture-core`.
 
 ## Commands
+- mpv events carry a session id; ignore any that aren't the current session (`ui/test/session.test.ts` guards this).
 - `bun run build` UI to `ui/dist` · `bun run test` everything · `bun run serve` browser preview on :5173
 - `cargo clippy -p aperture-core --all-targets` must stay warning-free · `cargo fmt --all`
 - Screenshots: `scripts/shot.sh "<url>" out.png` (uses Helium/Chromium headless). Dev URLs: `?seed=demo`, `?mpv`, `?mpv&dock`, `?play=<media url>`.
 
 ## Where things live
+- `ui/src/pick.js` is the stream picker and track chooser (pure, fully tested; scoring lives there and nowhere else). `session.js` also remembers each series' source and track choices (`sources` in the persisted state).
 - `ui/src/session.js` starts playback and picks the engine (mpv vs built-in). `tracker.js` owns progress, Simkl scrobbling and syncing, and Watch Together for either engine. Do not duplicate that logic in a view.
 - `ui/src/bridge.js` is the only file that knows about Tauri. It has browser fallbacks and a mock mpv.
 - `ui/src/store.js`: persisted `app` state (mutate with `mutate`) and ephemeral `live` state.

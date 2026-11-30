@@ -10,6 +10,8 @@ A native Linux desktop client for **Stremio-compatible addons**, in the spirit o
 | **Themes & appearance** | Six themes plus system and custom, accent hue, density, poster size, corner radius, UI scale, font, reduced motion, subtitle size. Every theme passes WCAG AA (tested). |
 | **Watch together** | Rooms with a code. Play, pause, seek and speed stay in step, with chat. Host from inside the app with one click (LAN or Tailscale) or run the standalone `aperture-relay`. Works with mpv and with the built-in player. |
 
+**Press Play and it picks for you.** Choose a quality (Best, 4K, 1080p, 720p, 480p) and Aperture picks the best stream your addons offer at or below it: cached first, then streams carrying embedded subtitles (`MSubs`, `Multi Subs`, `VOSTFR`…; burned-in ones never count), then your audio language, with absurdly large remuxes pushed down. For a series it **reuses the last episode's source** (same release group, then same provider and quality). mpv starts on your audio and subtitle language, and a track you pick by hand is remembered for that series. "Choose stream" still shows the full list, with the best match marked. All of it is in Settings → Playback.
+
 **Playback is mpv-first.** Debrid addons such as AIOStreams serve 2160p HEVC, Dolby Vision and Atmos in MKV, which WebKitGTK can't decode. Aperture starts mpv, then follows it over mpv's JSON IPC (position, pause, audio and subtitle tracks), so resume, Simkl, rooms and the Now Playing dock all work even though the picture is in mpv's window. A built-in HTML5 player handles web-safe streams and is the fallback.
 
 ## Install on Fedora
@@ -46,7 +48,7 @@ Order matters for addons: Aperture asks them top to bottom for details. Move the
 bun install
 bun run build                       # UI -> ui/dist
 APERTURE_DEV_ADDONS=./my-addons.txt bun run serve   # browser preview on :5173, one manifest URL per line
-bun run test                        # 32 UI tests + 15 Rust tests
+bun run test                        # 53 UI tests + 16 Rust tests
 cargo run -p aperture-core --bin aperture-relay     # standalone Watch Together relay
 ```
 

@@ -5,7 +5,9 @@ import { Button, IconButton, Empty, openShelfMenu, Shelf, PosterCard } from "../
 import { fetchMeta, fetchStreams, fetchSimilar, describeStream, qualityRank } from "../addons.js";
 import * as A from "../actions.js";
 import * as bridge from "../bridge.js";
-import { play as playSession, chooseEngine } from "../session.js";
+import { play as playSession, chooseEngine, pick } from "../session.js";
+import { QUALITY_OPTIONS } from "../pick.js";
+import { mutate } from "../store.js";
 import { go, back } from "../router.js";
 
 function useMeta(app, type, id) {
@@ -23,12 +25,15 @@ function useMeta(app, type, id) {
 
 const QUALITIES = ["2160p", "1440p", "1080p", "720p", "480p"];
 
-function StreamPanel({ meta, video, onClose }) {
+function StreamPanel({ meta, video, auto, onClose, onManual }) {
   const app = useApp();
   const { mpv, room } = useLive();
   const [groups, setGroups] = useState({});
   const [pending, setPending] = useState(0);
   const [only, setOnly] = useState("");
+  const [fired, setFired] = useState(null); // the choice we auto-played
+  const [patience, setPatience] = useState(false);
+  const stopped = useRef(false);
   const videoId = video?.id || meta.id;
 
   useEffect(() => {
@@ -39,6 +44,12 @@ function StreamPanel({ meta, video, onClose }) {
       setPending((p) => Math.max(0, p - 1));
     });
     setPending(count);
+    stopped.current = false;
+    setFired(null);
+    setPatience(false);
+    // Don't wait on a slow addon forever once others have answered.
+    const t = setTimeout(() => setPatience(true), 6000);
+    return () => clearTimeout(t);
   }, [videoId, meta.type]);
 
   const label = video && video.season != null ? `${meta.name} · S${video.season} E${video.episode}` : meta.name;
@@ -48,7 +59,7 @@ function StreamPanel({ meta, video, onClose }) {
       type: meta.type, id: meta.id, videoId, name: meta.name, poster: meta.poster, background: meta.background,
       year: meta.year || meta.releaseInfo, season: video?.season ?? null, episode: video?.episode ?? null,
       thumb: video?.thumbnail || "", episodeTitle: video?.title || video?.name || "",
-      stream: { url: stream.url, title: d.title, addonName: stream.addonName, bingeGroup: d.bingeGroup, subtitles: stream.subtitles || [] },
+      stream: { url: stream.url, title: d.title, addonName: stream.addonName, bingeGroup: d.bingeGroup, provider: d.provider, quality: d.quality, subtitles: stream.subtitles || [] },
     };
   };
   const play = (s, engine) => playSession(info(s), { engine });
@@ -64,6 +75,16 @@ function StreamPanel({ meta, video, onClose }) {
   };
 
   const all = Object.values(groups).flatMap((g) => (Array.isArray(g.res) ? g.res : []));
+  const best = all.some((s) => s.url) ? pick(meta.type, meta.id, all) : null;
+
+  // Play pressed with "pick for me" on: choose as soon as the addons have answered (or we've waited long enough).
+  useEffect(() => {
+    if (!auto || fired || stopped.current || !best) return;
+    if (pending > 0 && !patience) return;
+    stopped.current = true;
+    setFired(best);
+    play(best.stream);
+  }, [auto, best?.stream?.url, pending, patience]);
   const sorted = all
     .filter((s) => s.url)
     .map((s) => ({ s, d: describeStream(s) }))
@@ -85,7 +106,13 @@ function StreamPanel({ meta, video, onClose }) {
         : null}
       <${IconButton} icon="x" label="Close streams" onClick=${onClose} />
     </header>
-    ${pending > 0 ? html`<div class="streams-loading" aria-live="polite">Asking ${pending} addon${pending > 1 ? "s" : ""}…</div>` : null}
+    ${auto && !fired
+      ? html`<div class="auto-note" aria-live="polite"><span>${pending > 0 ? `Choosing the best stream… ${pending} addon${pending > 1 ? "s" : ""} still answering` : "Choosing the best stream…"}</span><button class="link-btn" onClick=${onManual}>Choose myself</button></div>`
+      : null}
+    ${fired
+      ? html`<div class="auto-note done" aria-live="polite"><span>Playing <b>${fired.d.title}</b>${fired.reasons.length ? " · " + fired.reasons.join(", ") : ""}</span></div>`
+      : null}
+    ${!auto && pending > 0 ? html`<div class="streams-loading" aria-live="polite">Asking ${pending} addon${pending > 1 ? "s" : ""}…</div>` : null}
     <ul class="stream-list">
       ${shown.map(({ s, d }, i) => {
         const engine = chooseEngine(s);
@@ -95,6 +122,7 @@ function StreamPanel({ meta, video, onClose }) {
             <span class="stream-text">
               <span class="stream-title">${d.title}</span>
               <span class="stream-detail">
+                ${best && best.stream === s ? html`<span class="tag best">Best match</span>` : null}
                 ${d.cached ? html`<span class="tag ok">Cached</span>` : null}
                 ${d.tags.map((t) => html`<span class="tag">${t}</span>`)}
                 ${d.langs ? html`<span class="muted">${d.langs}</span>` : null}
@@ -137,7 +165,10 @@ export function Detail({ type, id, route }) {
   const meta = fetched || (cached ? { ...cached } : null);
   const wantVideo = route.query.get("v");
   const [season, setSeason] = useState(null);
-  const [open, setOpen] = useState(null); // video object, or {id: movieId}
+  const [open, setOpen] = useState(null); // a video, or { id } for a movie, plus auto: pick for me
+  const pp = app.settings.player;
+  // n makes every press a fresh panel, so Play after Stop picks again instead of showing the old result.
+  const openFor = (v, auto = pp.autoPick) => setOpen({ ...(v || { id }), auto, n: Date.now() });
   const panelRef = useRef();
 
   const videos = useMemo(() => (meta?.videos || []).filter((v) => v.season != null || v.episode != null), [meta]);
@@ -152,15 +183,15 @@ export function Detail({ type, id, route }) {
   const wantPlay = route.query.get("play");
   useEffect(() => {
     if (!wantPlay || !meta || open) return;
-    if (type === "movie") setOpen({ id });
-    else if (videos.length) setOpen(nextVideo());
+    if (type === "movie") openFor({ id });
+    else if (videos.length) openFor(nextVideo());
   }, [wantPlay, !!meta, videos.length]);
 
   useEffect(() => {
     if (!wantVideo || !meta) return;
     const v = videos.find((x) => x.id === wantVideo);
-    if (v) setOpen(v);
-    else if (type === "movie") setOpen({ id });
+    if (v) openFor(v);
+    else if (type === "movie") openFor({ id });
   }, [wantVideo, !!meta, videos.length]);
 
   useEffect(() => {
@@ -216,7 +247,12 @@ export function Detail({ type, id, route }) {
           </div>
           ${meta.description ? html`<p class="desc">${meta.description}</p>` : null}
           <div class="actions">
-            <${Button} variant="primary" icon="play" onClick=${() => setOpen(isSeries ? nextVideo() : { id })}>${playLabel}</${Button}>
+            <${Button} variant="primary" icon="play" onClick=${() => openFor(isSeries ? nextVideo() : { id })}>${playLabel}</${Button}>
+            <${Button} icon="list" onClick=${() => openFor(isSeries ? nextVideo() : { id }, false)}>Choose stream</${Button}>
+            <label class="select-wrap quality" title="The quality Play aims for"><span class="sr">Quality</span>
+              <select value=${pp.quality} onChange=${(e) => mutate((s) => (s.settings.player.quality = e.target.value))}>
+                ${QUALITY_OPTIONS.map((o) => html`<option value=${o.value}>${o.value === "auto" ? "Quality: best" : "Quality: " + o.label}</option>`)}
+              </select></label>
             <${Button} icon=${saved ? "bookmarkFill" : "bookmark"} aria-pressed=${saved} onClick=${() => A.toggleLibrary(toMeta)}>${saved ? "In library" : "Add to library"}</${Button}>
             <${Button} icon="folder" aria-haspopup="dialog" onClick=${(e) => openShelfMenu(e, toMeta)}>${shelfCount ? `On ${shelfCount} shelf${shelfCount > 1 ? "ves" : ""}` : "Shelve"}</${Button}>
             ${!isSeries ? html`<${Button} icon=${moviePlayed ? "eyeOff" : "eye"} onClick=${() => A.setWatched(type, id, !moviePlayed)}>${moviePlayed ? "Mark unwatched" : "Mark watched"}</${Button}>` : null}
@@ -226,7 +262,7 @@ export function Detail({ type, id, route }) {
         </div>
       </div>
 
-      <div ref=${panelRef}>${open ? html`<${StreamPanel} key=${open.id} meta=${meta} video=${isSeries ? open : null} onClose=${() => setOpen(null)} />` : null}</div>
+      <div ref=${panelRef}>${open ? html`<${StreamPanel} key=${open.id + "-" + open.n} meta=${meta} video=${isSeries ? open : null} auto=${open.auto} onClose=${() => setOpen(null)} onManual=${() => setOpen({ ...open, auto: false })} />` : null}</div>
 
       ${isSeries
         ? html`<section class="episodes" aria-label="Episodes">
@@ -244,13 +280,14 @@ export function Detail({ type, id, route }) {
                 const p = progressFor(v.id);
                 const sel = open?.id === v.id;
                 return html`<li class=${"ep" + (sel ? " selected" : "")} key=${v.id}>
-                  <button class="ep-main" onClick=${() => setOpen(v)} aria-label=${`Episode ${v.episode}: ${v.title || v.name || ""}`}>
+                  <button class="ep-main" onClick=${() => openFor(v)} aria-label=${`Episode ${v.episode}: ${v.title || v.name || ""}`}>
                     <span class="ep-thumb">${v.thumbnail ? html`<img src=${v.thumbnail} alt="" loading="lazy" />` : null}${p ? html`<span class="progress"><span style=${{ width: Math.min(100, (p.pos / p.dur) * 100) + "%" }}></span></span>` : null}</span>
                     <span class="ep-text">
                       <span class="ep-title"><span class="ep-num">${v.episode}</span> ${v.title || v.name || `Episode ${v.episode}`}</span>
                       <span class="ep-sub">${v.released ? new Date(v.released).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : ""}${v.overview ? " · " + v.overview : ""}</span>
                     </span>
                   </button>
+                  <${IconButton} icon="list" label="Choose a stream for this episode" onClick=${() => openFor(v, false)} />
                   <${IconButton} icon=${w ? "check" : "eye"} class=${w ? "on-ok" : ""} label=${w ? "Mark unwatched" : "Mark watched"} onClick=${() => A.setWatched(type, v.id, !w)} />
                 </li>`;
               })}

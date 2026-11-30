@@ -65,6 +65,16 @@ pub struct PlayOptions {
     pub start: f64,
     /// External subtitle URLs to load alongside the file.
     pub subtitles: Vec<String>,
+    /// Preferred audio and subtitle languages, comma separated ("eng,en").
+    pub alang: String,
+    pub slang: String,
+    /// "off", "always", or anything else for "only when the audio isn't in the subtitle language".
+    pub sub_mode: String,
+}
+
+/// Language lists go straight into an mpv option, so keep only letters, commas and dashes.
+fn safe_langs(s: &str) -> String {
+    s.chars().filter(|c| c.is_ascii_alphabetic() || *c == ',' || *c == '-').collect()
 }
 
 #[derive(Default)]
@@ -276,6 +286,24 @@ pub async fn play(opts: PlayOptions, sink: EventSink) -> Result<MpvHandle, Strin
     if opts.start > 1.0 {
         cmd.arg(format!("--start={:.1}", opts.start));
     }
+    let (alang, slang) = (safe_langs(&opts.alang), safe_langs(&opts.slang));
+    if !alang.is_empty() {
+        cmd.arg(format!("--alang={alang}"));
+    }
+    if !slang.is_empty() {
+        cmd.arg(format!("--slang={slang}"));
+    }
+    match opts.sub_mode.as_str() {
+        "off" => {
+            cmd.arg("--sid=no");
+        }
+        "always" => {
+            cmd.arg("--subs-with-matching-audio=yes");
+        }
+        _ => {
+            cmd.arg("--subs-with-matching-audio=no");
+        }
+    }
     for s in &opts.subtitles {
         cmd.arg(format!("--sub-file={s}"));
     }
@@ -308,6 +336,13 @@ pub async fn play(opts: PlayOptions, sink: EventSink) -> Result<MpvHandle, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn language_lists_cannot_smuggle_options() {
+        assert_eq!(safe_langs("eng,en"), "eng,en");
+        assert_eq!(safe_langs("eng --script=evil"), "eng--scriptevil"); // one harmless value, never a new option
+        assert_eq!(safe_langs("pt-BR,por"), "pt-BR,por");
+    }
 
     #[test]
     fn tracks_keep_only_audio_and_subs() {

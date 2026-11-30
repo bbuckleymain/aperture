@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { html, Icon, clock } from "../util.js";
 import { useLive } from "../store.js";
 import { IconButton } from "../components.js";
-import { usePlayback, controls, stop, playNext, titleOf } from "../session.js";
+import { usePlayback, controls, stop, playNext, titleOf, rememberTrack } from "../session.js";
 
 const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
 
@@ -87,11 +87,11 @@ export function Dock() {
       ${room?.status === "connected" ? html`<span class="live-chip" title=${"Room " + room.code}><${Icon} name="users" size=${14} /> ${room.peers.length}</span>` : null}
       <div class="menu-anchor">
         <${IconButton} icon="volume" label="Audio track" aria-haspopup="menu" onClick=${() => setMenu(menu === "audio" ? null : "audio")} />
-        ${menu === "audio" ? html`<${TrackMenu} kind="audio" tracks=${pb.tracks} onPick=${(id) => (controls.track("audio", id), setMenu(null))} onClose=${() => setMenu(null)} />` : null}
+        ${menu === "audio" ? html`<${TrackMenu} kind="audio" tracks=${pb.tracks} onPick=${(id) => (controls.track("audio", id), rememberTrack("audio", id), setMenu(null))} onClose=${() => setMenu(null)} />` : null}
       </div>
       <div class="menu-anchor">
         <${IconButton} icon="captions" label="Subtitles" aria-haspopup="menu" class=${pb.tracks.some((t) => t.kind === "sub" && t.selected) ? "on" : ""} onClick=${() => setMenu(menu === "sub" ? null : "sub")} />
-        ${menu === "sub" ? html`<${TrackMenu} kind="sub" tracks=${pb.tracks} onPick=${(id) => (controls.track("sub", id), setMenu(null))} onClose=${() => setMenu(null)} />` : null}
+        ${menu === "sub" ? html`<${TrackMenu} kind="sub" tracks=${pb.tracks} onPick=${(id) => (controls.track("sub", id), rememberTrack("sub", id), setMenu(null))} onClose=${() => setMenu(null)} />` : null}
       </div>
       <div class="menu-anchor">
         <${IconButton} icon="gauge" label="Speed" aria-haspopup="menu" onClick=${() => setMenu(menu === "speed" ? null : "speed")} />

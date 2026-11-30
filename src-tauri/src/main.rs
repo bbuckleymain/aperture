@@ -20,6 +20,14 @@ struct AppState {
     state_file: PathBuf,
 }
 
+/// An mpv event plus the session it belongs to, so a late event from a replaced mpv can be ignored.
+#[derive(Serialize, Clone)]
+struct MpvMsg {
+    session: u64,
+    #[serde(flatten)]
+    ev: mpv::MpvEvent,
+}
+
 #[derive(Serialize)]
 struct RelayInfo {
     port: u16,
@@ -131,6 +139,10 @@ async fn mpv_play(
     title: String,
     start: f64,
     subtitles: Vec<String>,
+    alang: Option<String>,
+    slang: Option<String>,
+    sub_mode: Option<String>,
+    session: u64,
 ) -> Result<(), String> {
     if !(url.starts_with("http://")
         || url.starts_with("https://")
@@ -144,7 +156,7 @@ async fn mpv_play(
         h.quit();
     }
     let sink: mpv::EventSink = Arc::new(move |ev| {
-        let _ = app.emit("mpv", ev);
+        let _ = app.emit("mpv", MpvMsg { session, ev });
     });
     let handle = mpv::play(
         PlayOptions {
@@ -152,6 +164,9 @@ async fn mpv_play(
             title,
             start,
             subtitles,
+            alang: alang.unwrap_or_default(),
+            slang: slang.unwrap_or_default(),
+            sub_mode: sub_mode.unwrap_or_default(),
         },
         sink,
     )

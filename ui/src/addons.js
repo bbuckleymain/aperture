@@ -183,7 +183,8 @@ const TAGS = [
   ["Atmos", /atmos/i], ["TrueHD", /truehd/i], ["DTS-HD", /dts[- .]?hd/i], ["DD+", /\b(ddp|dd\+|e-?ac-?3)\b/i],
   ["REMUX", /remux/i], ["BluRay", /\bblu-?ray\b/i], ["WEB-DL", /web[- .]?dl/i], ["WEBRip", /web[- .]?rip/i],
 ];
-const HEAVY_AUDIO = /\b(ddp|dd\+|e-?ac-?3|dts|truehd|atmos)\b/i;
+// Audio WebKit usually can't decode. No trailing \b: "DDP5.1" and "DD+" must match.
+const HEAVY_AUDIO = /(^|[^a-z0-9])(ddp|dd\+|e-?ac-?3|dts|truehd|atmos)/i;
 
 /** Reads what an addon says about a stream. Works for plain Stremio addons and for AIOStreams-style output. */
 export function describeStream(s) {
