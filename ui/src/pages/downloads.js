@@ -2,7 +2,7 @@ import { html, Icon, bytes, rate, eta } from "../util.js";
 import { useLive, toast } from "../store.js";
 import { Button, Empty, IconButton } from "../components.js";
 import * as bridge from "../bridge.js";
-import { play } from "../session.js";
+import { play as playSession } from "../session.js";
 
 function statusLine(d) {
   const pct = d.total ? Math.floor((d.downloaded / d.total) * 100) : null;
@@ -24,7 +24,7 @@ function Row({ d }) {
   const play = () => {
     const url = bridge.sys.assetUrl(d.path);
     if (!url) return toast("Offline playback needs the desktop app", { kind: "error" });
-    play({
+    playSession({
       type: m.type || "movie", id: m.id || d.id, videoId: m.videoId || m.id || d.id, name: m.name || d.title,
       poster: m.poster, season: m.season ?? null, episode: m.episode ?? null,
       stream: { url, localPath: d.path, title: "Downloaded file", addonName: "Offline" },

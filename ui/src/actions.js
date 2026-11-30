@@ -1,5 +1,5 @@
 // Everything that changes the user's library, shelves and watched state.
-import { mutate, getApp, toast, live } from "./store.js";
+import { mutate, getApp, toast } from "./store.js";
 import { itemKey, uid, parseVideoId } from "./util.js";
 import * as simkl from "./simkl.js";
 

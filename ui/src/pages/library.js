@@ -1,5 +1,5 @@
 import { useMemo, useState } from "preact/hooks";
-import { html, Icon, itemKey } from "../util.js";
+import { html } from "../util.js";
 import { useApp } from "../store.js";
 import { Button, Empty, IconButton, PosterCard, Segmented, Switch, hueVar } from "../components.js";
 import * as A from "../actions.js";

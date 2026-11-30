@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { html, Icon, ago } from "../util.js";
-import { useApp, useLive, mutate, toast, getApp } from "../store.js";
-import { Button, Field, IconButton, Segmented, Switch } from "../components.js";
+import { useApp, useLive, mutate, toast } from "../store.js";
+import { Button, IconButton, Segmented, Switch } from "../components.js";
 import { THEMES, ACCENT_HUES, themeVars } from "../themes.js";
 import { QUALITY_OPTIONS } from "../pick.js";
 import { fetchManifest, normalizeUrl, clearAddonCache, CINEMETA, catalogsOf } from "../addons.js";
 import * as bridge from "../bridge.js";
 import * as simkl from "../simkl.js";
-import { href, go } from "../router.js";
+import { href } from "../router.js";
 
 const TABS = [
   ["appearance", "Appearance", "sun"],

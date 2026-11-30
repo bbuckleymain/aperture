@@ -16,7 +16,7 @@ struct AppState {
     downloads: Manager,
     relay: Mutex<Option<RelayHandle>>,
     mpv: Mutex<Option<MpvHandle>>,
-    http: reqwest::Client,
+    http: aperture_core::http::Client,
     state_file: PathBuf,
 }
 

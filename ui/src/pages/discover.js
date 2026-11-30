@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { html, Icon, itemKey } from "../util.js";
+import { html, itemKey } from "../util.js";
 import { useApp } from "../store.js";
 import { Button, Empty, PosterCard, Shelf, SkeletonCards } from "../components.js";
 import { browsableCatalogs, fetchCatalog, labelFor, searchAll, catalogsOf } from "../addons.js";

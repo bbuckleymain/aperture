@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { html, Icon, itemKey } from "../util.js";
 import { useApp } from "../store.js";
-import { Button, Empty, PosterCard, ResumeCard, Shelf, hueVar } from "../components.js";
+import { Button, Empty, PosterCard, ResumeCard, Shelf } from "../components.js";
 import { browsableCatalogs, fetchCatalog, labelFor, CINEMETA, fetchManifest, normalizeUrl } from "../addons.js";
 import * as A from "../actions.js";
 import { mutate, toast } from "../store.js";
@@ -70,7 +70,7 @@ function Onboarding() {
 function Featured({ item }) {
   if (!item) return null;
   const isMovie = item.type === "movie";
-  const go_ = (play) => go(detailHref(item.type, item.id, play && isMovie ? "v=" + encodeURIComponent(item.id) : ""));
+  const open = (autoPlay) => go(detailHref(item.type, item.id, autoPlay && isMovie ? "v=" + encodeURIComponent(item.id) : ""));
   return html`<section class="featured" aria-label="Tonight's pick">
     <img class="featured-bg" src=${item.background} alt="" />
     <div class="featured-scrim"></div>
@@ -79,8 +79,8 @@ function Featured({ item }) {
       <div class="featured-meta">${[item.year || item.releaseInfo, item.runtime, item.imdbRating ? `IMDb ${item.imdbRating}` : null, ...(item.genres || []).slice(0, 2)].filter(Boolean).join("  ·  ")}</div>
       ${item.description ? html`<p class="featured-desc">${item.description}</p>` : null}
       <div class="featured-actions">
-        <${Button} variant="primary" icon="play" onClick=${() => go_(true)}>${isMovie ? "Play" : "Open"}</${Button}>
-        <${Button} onClick=${() => go_(false)}>More info</${Button}>
+        <${Button} variant="primary" icon="play" onClick=${() => open(true)}>${isMovie ? "Play" : "Open"}</${Button}>
+        <${Button} onClick=${() => open(false)}>More info</${Button}>
       </div>
     </div>
   </section>`;
@@ -103,14 +103,6 @@ export function Home() {
 
   if (app.addons.length === 0 && app.collections.length === 0 && resume.length === 0) return html`<${Onboarding} />`;
 
-  const move = (key, dir) => {
-    const i = order.indexOf(key);
-    const j = i + dir;
-    if (j < 0 || j >= order.length) return;
-    const next = order.slice();
-    [next[i], next[j]] = [next[j], next[i]];
-    A.setHomeOrder(next);
-  };
   const arrangeFor = (key) => {
     if (!arrange) return null;
     const vi = visible.indexOf(key);

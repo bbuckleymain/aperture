@@ -1,11 +1,11 @@
-import { useEffect, useState } from "preact/hooks";
+import { useState } from "preact/hooks";
 import { html, Icon, hueIndex } from "../util.js";
 import { useApp, useLive, live, mutate, toast } from "../store.js";
-import { Button, Field, IconButton, Switch, Empty, hueVar } from "../components.js";
+import { Button, Field, IconButton, Switch, hueVar } from "../components.js";
 import * as together from "../together.js";
 import * as bridge from "../bridge.js";
 import { followMedia } from "../session.js";
-import { go, detailHref } from "../router.js";
+import { go } from "../router.js";
 
 const joinMedia = followMedia;
 

@@ -28,6 +28,8 @@ curl -fsSL https://bun.sh/install | bash
 ./scripts/install-local.sh
 ```
 
+**No sudo?** Run `./scripts/rootless-sysroot.sh` instead of step 1. It downloads the RPMs (including mpv) without privileges and unpacks them under `~/.local/share/aperture/sysroot`; `install-local.sh` then builds against that and installs a small launcher. This is how the author's machine was set up. It carries one hack worth knowing about: WebKitGTK has `/usr/libexec/webkit2gtk-4.1` compiled in, so the script rewrites that string in its private copy of the library to a per-user symlink.
+
 That builds the UI, compiles the Tauri shell in release mode, and installs `aperture`, `aperture-relay`, a desktop entry and the icon. Launch **Aperture** from the app grid, or run `aperture`.
 
 mpv comes from RPM Fusion on Fedora: `sudo dnf install mpv` (enable RPM Fusion first if you haven't).
@@ -75,4 +77,4 @@ scripts/        fedora-deps.sh, install-local.sh, make-logo.py, shot.sh
 
 Verified here: Rust core (downloads including pause/resume against a Range server, mpv IPC against a fake mpv socket, the relay), the UI (unit tests, WCAG contrast for every theme, headless-browser inspection), your three addons end to end (catalogs, metadata, similar titles, 9 real streams parsed), and Watch Together between a scripted viewer and the app.
 
-**Not verified:** the Tauri shell itself. WebKitGTK headers aren't installed on the dev machine and there was no sudo, so `src-tauri` is written against the Tauri 2 API but has not been compiled. Expect a small fix or two on first build. Real mpv, live Simkl calls (no client ID) and torrent streams were also not exercised. Torrents are out of scope.
+**The Tauri shell** compiles (zero warnings) and launches on KDE Wayland; the window comes up with WebKit's processes running. **Not verified:** playing a real stream in real mpv through the shell, live Simkl calls (no client ID), and torrents (out of scope). Tauri prints a notice that its GStreamer plugin for `asset://` media isn't fetched, which only affects playing downloaded files in the *built-in* player; mpv plays them from disk regardless.

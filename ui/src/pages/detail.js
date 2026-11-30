@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { html, Icon, clock, bytes, parseVideoId } from "../util.js";
+import { html, bytes, parseVideoId } from "../util.js";
 import { useApp, useLive, toast } from "../store.js";
 import { Button, IconButton, Empty, openShelfMenu, Shelf, PosterCard } from "../components.js";
 import { fetchMeta, fetchStreams, fetchSimilar, describeStream, qualityRank } from "../addons.js";
@@ -27,7 +27,7 @@ const QUALITIES = ["2160p", "1440p", "1080p", "720p", "480p"];
 
 function StreamPanel({ meta, video, auto, onClose, onManual }) {
   const app = useApp();
-  const { mpv, room } = useLive();
+  const { mpv } = useLive();
   const [groups, setGroups] = useState({});
   const [pending, setPending] = useState(0);
   const [only, setOnly] = useState("");

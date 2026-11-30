@@ -8,6 +8,8 @@ use std::process::{Command, Stdio};
 pub fn open_path(path: &Path) -> Result<(), String> {
     Command::new("xdg-open")
         .arg(path)
+        // A rootless install runs Aperture with its own library path; other apps must not inherit it.
+        .env_remove("LD_LIBRARY_PATH")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

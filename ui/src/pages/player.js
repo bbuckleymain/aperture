@@ -1,7 +1,7 @@
 // Built-in player: the <video> engine, used for streams WebKit can decode and as the fallback.
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { html, Icon, clock } from "../util.js";
-import { useLive, live, getApp, toast } from "../store.js";
+import { useLive, getApp, toast } from "../store.js";
 import { IconButton, Button } from "../components.js";
 import { fetchSubtitles, srtToVtt } from "../addons.js";
 import * as bridge from "../bridge.js";

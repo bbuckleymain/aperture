@@ -39,7 +39,10 @@ fn check_url(url: &str) -> Result<(), String> {
     }
 }
 
-pub fn client() -> reqwest::Client {
+/// The HTTP client type, re-exported so the desktop shell needn't depend on reqwest itself.
+pub type Client = reqwest::Client;
+
+pub fn client() -> Client {
     reqwest::Client::builder()
         .user_agent(concat!("Aperture/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(10))
