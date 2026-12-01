@@ -194,7 +194,8 @@ export const sys = {
   /** Colour the system bars like the page. Only matters on Android. */
   chrome: (ground, lightBars) => native?.setChrome(ground, !!lightBars),
   keepAwake: (on) => native?.keepAwake(!!on),
-  mpvAvailable: async () => (isDesktop ? invoke("mpv_available") : new URLSearchParams(location.search).has("mpv")),
+  // Android: the mpv packaged with the app (it plays inside it). Desktop: an mpv on PATH.
+  mpvAvailable: async () => (native ? !!native.mpvAvailable?.() : isDesktop ? invoke("mpv_available") : new URLSearchParams(location.search).has("mpv")),
   assetUrl: (path) => (isDesktop ? T.core.convertFileSrc(path) : null),
   async fullscreen(on) {
     if (native) {
@@ -296,8 +297,14 @@ function mockMpv(start, title, session) {
 
 export const mpv = {
   /** mpv can draw inside the Aperture window (libmpv installed). Browser preview: `?mpv&inside`. */
-  embedded: async () => (isDesktop ? invoke("mpv_embedded").catch(() => false) : params.has("mpv") && params.has("inside")),
+  embedded: async () => (native ? !!native.mpvAvailable?.() : isDesktop ? invoke("mpv_embedded").catch(() => false) : params.has("mpv") && params.has("inside")),
   async play({ url, title, start = 0, subtitles = [], alang = "", slang = "", subMode = "foreign", session = 0, embed = false }) {
+    if (native) {
+      // The activity shows the video surface and hands back mpv's IPC socket; Rust drives it from there.
+      const socket = native.mpvShow?.() || "";
+      if (!socket) throw new Error("The built-in mpv couldn't start on this device.");
+      return invoke("mpv_play", { url, title, start, subtitles, alang, slang, subMode, session, embed: true, socket });
+    }
     if (isDesktop) return invoke("mpv_play", { url, title, start, subtitles, alang, slang, subMode, session, embed });
     if (!new URLSearchParams(location.search).has("mpv")) throw new Error("mpv needs the desktop app");
     mockMpv(start, title, session);
@@ -308,7 +315,10 @@ export const mpv = {
   volume: (volume) => (isDesktop ? invoke("mpv_volume", { volume }) : mpvMock?.set("volume", volume)),
   track: (kind, id) => (isDesktop ? invoke("mpv_track", { kind, id }) : mpvMock?.set("track", { kind, id })),
   subAdd: (url, title, lang) => (isDesktop ? invoke("mpv_sub_add", { url, title, lang }) : undefined),
-  quit: () => (isDesktop ? invoke("mpv_quit") : mpvMock?.stop()),
+  quit: () => {
+    native?.mpvHide?.();
+    return isDesktop ? invoke("mpv_quit") : mpvMock?.stop();
+  },
   async onEvent(cb) {
     // Desktop: only the Tauri listener (adding to the mock's set too leaked one callback per session).
     if (isDesktop) return T.event.listen("mpv", (e) => cb(e.payload));

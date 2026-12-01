@@ -205,7 +205,7 @@ function Playback() {
     <h2>Player</h2>
     <div class="group">
     <${Row} title="Player" hint=${mpv ? "Auto sends HEVC, Dolby Vision, Atmos and MKV streams to mpv, and everything else to the built-in player." : external ? "Auto sends HEVC, Dolby Vision, Atmos and MKV streams to your video player app, and everything else to the built-in player." : android ? "No video player app is installed, so everything plays in the built-in player. Most debrid streams need one." : "mpv isn't installed, so everything plays in the built-in player. Most debrid streams need mpv."}>
-      <${Segmented} label="Player" value=${p.engine} onChange=${(v) => set("player.engine", v)} options=${[{ value: "auto", label: "Auto" }, { value: "mpv", label: android ? "Other app" : "mpv" }, { value: "builtin", label: "Built-in" }]} />
+      <${Segmented} label="Player" value=${p.engine} onChange=${(v) => set("player.engine", v)} options=${[{ value: "auto", label: "Auto" }, { value: "mpv", label: android && !mpv ? "Other app" : "mpv" }, { value: "builtin", label: "Built-in" }]} />
     </${Row}>
     ${!android && mpv
       ? html`<${Row} title="Play mpv inside Aperture" hint=${mpvInside ? "Videos play in this window with Aperture's controls. Off opens mpv in its own window." : "Needs libmpv: sudo dnf install mpv-libs, then restart Aperture. Until then mpv opens in its own window."}>

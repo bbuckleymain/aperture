@@ -114,7 +114,8 @@ export async function play(info, { announce = true, engine } = {}) {
 async function startMpv(info) {
   await stop();
   const mine = ++currentSession;
-  const inside = !!(live.get().mpvInside && getApp().settings.player.inside);
+  // Android has no separate mpv window: its mpv always plays inside the app.
+  const inside = !!(live.get().mpvInside && (getApp().settings.player.inside || bridge.isAndroid));
   playback.set({ ...EMPTY, engine: "mpv", inside, info, busy: true });
   if (inside && !location.hash.startsWith("#/watch")) location.hash = "#/watch";
   const resume = info.resumeAt ?? getApp().progress[A.watchedKey(info.type, info.videoId)]?.pos ?? 0;

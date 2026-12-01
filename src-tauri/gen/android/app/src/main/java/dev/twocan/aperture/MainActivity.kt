@@ -4,10 +4,15 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Color
+import android.graphics.PixelFormat
 import android.net.Uri
 import android.os.Bundle
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
@@ -16,8 +21,11 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import dev.jdtech.mpv.MPVLib
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class MainActivity : TauriActivity() {
   // Hardware back walks the UI's hash history, and leaves the app from the first screen.
@@ -53,6 +61,103 @@ class MainActivity : TauriActivity() {
       WindowInsetsCompat.CONSUMED
     }
     ViewCompat.requestApplyInsets(content)
+  }
+
+  override fun onPause() {
+    // Leaving the app pauses the video; the page hears it over IPC like any other pause.
+    if (surface?.visibility == View.VISIBLE) mpv?.setPropertyBoolean("pause", true)
+    super.onPause()
+  }
+
+  override fun onDestroy() {
+    mpv?.destroy()
+    mpv = null
+    super.onDestroy()
+  }
+
+  // ---------- mpv inside the app ----------
+  //
+  // The same layout as the desktop: libmpv draws onto a SurfaceView under the WebView, the page
+  // goes transparent, and its HTML controls sit on top. One mpv lives for the whole run, idle
+  // between videos. Rust drives it over its JSON IPC socket (aperture_core::mpv::connect), exactly
+  // like the desktop, so progress, Simkl, rooms and track choice work unchanged.
+
+  private var mpv: MPVLib? = null
+  private var mpvFailed = false
+  private var surface: SurfaceView? = null
+  @Volatile private var surfaceReady = CountDownLatch(1)
+  private val mpvSocket by lazy { File(cacheDir, "mpv.sock").absolutePath }
+
+  @Synchronized
+  private fun ensureMpv(): MPVLib? {
+    mpv?.let { return it }
+    if (mpvFailed) return null
+    return try {
+      File(mpvSocket).delete()
+      val m = MPVLib.create(this) ?: run { mpvFailed = true; return null }
+      for ((k, v) in listOf(
+        "config" to "no",
+        // No surface yet: video output switches to gpu when one is attached.
+        "vo" to "null",
+        "gpu-context" to "android",
+        "opengl-es" to "yes",
+        "hwdec" to "auto",
+        "hwdec-codecs" to "all",
+        "ao" to "audiotrack,opensles",
+        "idle" to "yes",
+        "keep-open" to "no",
+        "force-window" to "no",
+        "osc" to "no",
+        "input-default-bindings" to "no",
+        "input-vo-keyboard" to "no",
+        "save-position-on-quit" to "no",
+        "audio-fallback-to-null" to "yes",
+        "demuxer-max-bytes" to "64MiB",
+        "demuxer-max-back-bytes" to "32MiB",
+        "input-ipc-server" to mpvSocket,
+      )) m.setOptionString(k, v)
+      m.init()
+      mpv = m
+      m
+    } catch (t: Throwable) {
+      // Missing native libraries for this CPU, say. The page falls back to another player app.
+      mpvFailed = true
+      null
+    }
+  }
+
+  /** The video surface, under the WebView in the content FrameLayout. Main thread. */
+  private fun ensureSurface(): SurfaceView? {
+    surface?.let { return it }
+    val root = findViewById<View>(android.R.id.content) as? FrameLayout ?: return null
+    // An opaque window has no alpha, so the hole the SurfaceView punches would show black.
+    window.setFormat(PixelFormat.TRANSLUCENT)
+    val sv = SurfaceView(this)
+    sv.visibility = View.GONE
+    sv.holder.addCallback(object : SurfaceHolder.Callback {
+      override fun surfaceCreated(holder: SurfaceHolder) {
+        mpv?.let {
+          it.attachSurface(holder.surface)
+          it.setOptionString("force-window", "yes")
+          it.setPropertyString("vo", "gpu")
+        }
+        surfaceReady.countDown()
+      }
+      override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        mpv?.setPropertyString("android-surface-size", "${width}x$height")
+      }
+      override fun surfaceDestroyed(holder: SurfaceHolder) {
+        surfaceReady = CountDownLatch(1)
+        mpv?.let {
+          it.setPropertyString("vo", "null")
+          it.setOptionString("force-window", "no")
+          it.detachSurface()
+        }
+      }
+    })
+    root.addView(sv, 0, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+    surface = sv
+    return sv
   }
 
   private fun toJs(call: String) {
@@ -94,6 +199,40 @@ class MainActivity : TauriActivity() {
           requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
       }
+    }
+
+    /** mpv is packaged with the app (it is, unless its native libraries failed to load once). */
+    @JavascriptInterface
+    fun mpvAvailable(): Boolean {
+      if (mpvFailed) return false
+      return try {
+        Class.forName("dev.jdtech.mpv.MPVLib")
+        true
+      } catch (e: Throwable) {
+        false
+      }
+    }
+
+    /**
+     * Show the video surface and wait until mpv can draw on it (it has to before a file opens, or
+     * the file plays without video). Returns the IPC socket path, or "" if mpv can't start.
+     */
+    @JavascriptInterface
+    fun mpvShow(): String {
+      ensureMpv() ?: return ""
+      val ready = surfaceReady
+      runOnUiThread {
+        web?.setBackgroundColor(Color.TRANSPARENT)
+        ensureSurface()?.visibility = View.VISIBLE
+      }
+      ready.await(3, TimeUnit.SECONDS)
+      return mpvSocket
+    }
+
+    /** Hide the video surface. mpv itself stays, idle, for the next video. */
+    @JavascriptInterface
+    fun mpvHide() {
+      runOnUiThread { surface?.visibility = View.GONE }
     }
 
     @JavascriptInterface

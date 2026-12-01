@@ -37,6 +37,9 @@ impl MpvSession {
     /// and the dropped connection closes its IPC client.
     fn end(self, app: &tauri::AppHandle) {
         if self.embedded {
+            // Android's mpv lives in the Kotlin activity; stopping it goes over its IPC socket.
+            #[cfg(target_os = "android")]
+            self.handle.command(vec![serde_json::json!("stop")]);
             embed_stop(app);
         } else {
             self.handle.quit();
@@ -209,6 +212,7 @@ fn mpv_embedded() -> bool {
 /// Start mpv on a URL. Replaces any session already running.
 /// Property changes, tracks and the end of the file arrive as `mpv` events.
 /// `embed`: play inside the window instead of in mpv's own window.
+/// `socket`: Android only, the IPC socket of the mpv the app's activity runs.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 async fn mpv_play(
@@ -223,11 +227,13 @@ async fn mpv_play(
     sub_mode: Option<String>,
     session: u64,
     embed: Option<bool>,
+    socket: Option<String>,
 ) -> Result<(), String> {
     if !mpv_target_ok(&url) || !subtitles.iter().all(|s| mpv_target_ok(s)) {
         return Err("mpv can only open web links and local files".into());
     }
-    let embedded = embed.unwrap_or(false) && mpv_embedded();
+    let embedded =
+        embed.unwrap_or(false) && (mpv_embedded() || (cfg!(target_os = "android") && socket.is_some()));
     let (gen, old) = {
         let mut slot = state.mpv.lock().unwrap();
         (
@@ -256,7 +262,7 @@ async fn mpv_play(
         sub_mode: sub_mode.unwrap_or_default(),
     };
     let handle = if embedded {
-        play_embedded(&app, opts, sink, gen).await?
+        play_embedded(&app, opts, sink, gen, socket).await?
     } else {
         mpv::play(opts, sink).await?
     };
@@ -294,6 +300,7 @@ async fn play_embedded(
     opts: PlayOptions,
     sink: mpv::EventSink,
     gen: u64,
+    _socket: Option<String>,
 ) -> Result<MpvHandle, String> {
     use std::time::Duration;
     let socket = embed::socket().ok_or("mpv isn't available inside Aperture")?;
@@ -328,12 +335,75 @@ async fn play_embedded(
     Ok(handle)
 }
 
-#[cfg(not(all(target_os = "linux", not(mobile))))]
+/// Android: the activity has already shown the video surface and started mpv (`mpvShow`).
+/// Connect to its socket, then start the file the way `embed::load` does on the desktop.
+#[cfg(target_os = "android")]
+async fn play_embedded(
+    app: &tauri::AppHandle,
+    opts: PlayOptions,
+    sink: mpv::EventSink,
+    gen: u64,
+    socket: Option<String>,
+) -> Result<MpvHandle, String> {
+    use std::time::Duration;
+    let socket = socket.ok_or("mpv isn't available inside Aperture")?;
+    let handle = mpv::connect(Path::new(&socket), Duration::from_secs(3), sink).await?;
+    if app.state::<AppState>().mpv_gen.load(Ordering::SeqCst) != gen {
+        return Ok(handle); // superseded: the caller drops it
+    }
+    for cmd in load_commands(&opts) {
+        handle.command(cmd);
+    }
+    Ok(handle)
+}
+
+/// The IPC commands that start a file on an mpv that outlives each video: reset what the last
+/// video changed (pause, speed, tracks), apply this one's options, then load it.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn load_commands(o: &PlayOptions) -> Vec<Vec<serde_json::Value>> {
+    use serde_json::json;
+    let set = |k: &str, v: &str| vec![json!("set"), json!(k), json!(v)];
+    let start = if o.start > 1.0 {
+        format!("{:.1}", o.start)
+    } else {
+        "none".into()
+    };
+    let mut c = vec![
+        vec![json!("stop")],
+        set("pause", "no"),
+        set("speed", "1"),
+        set("aid", "auto"),
+        set("force-media-title", &o.title),
+        set("start", &start),
+        set("alang", &o.alang),
+        set("slang", &o.slang),
+    ];
+    match o.sub_mode.as_str() {
+        "off" => c.push(set("sid", "no")),
+        "always" => {
+            c.push(set("sid", "auto"));
+            c.push(set("subs-with-matching-audio", "yes"));
+        }
+        _ => {
+            c.push(set("sid", "auto"));
+            c.push(set("subs-with-matching-audio", "no"));
+        }
+    }
+    c.push(vec![json!("change-list"), json!("sub-files"), json!("clr"), json!("")]);
+    for s in &o.subtitles {
+        c.push(vec![json!("change-list"), json!("sub-files"), json!("append"), json!(s)]);
+    }
+    c.push(vec![json!("loadfile"), json!(o.url), json!("replace")]);
+    c
+}
+
+#[cfg(not(any(target_os = "android", all(target_os = "linux", not(mobile)))))]
 async fn play_embedded(
     _app: &tauri::AppHandle,
     _opts: PlayOptions,
     _sink: mpv::EventSink,
     _gen: u64,
+    _socket: Option<String>,
 ) -> Result<MpvHandle, String> {
     Err("mpv can't play inside the window here".into())
 }

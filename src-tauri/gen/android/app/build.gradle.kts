@@ -21,7 +21,8 @@ android {
         // Addons and Watch Together rooms are often plain http / ws on the LAN.
         manifestPlaceholders["usesCleartextTraffic"] = "true"
         applicationId = "dev.twocan.aperture"
-        minSdk = 24
+        // 26 (Android 8.0): the libmpv package needs it.
+        minSdk = 26
         targetSdk = 36
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
@@ -72,6 +73,9 @@ rust {
 
 dependencies {
     implementation("androidx.webkit:webkit:1.14.0")
+    // libmpv for Android (mpv + FFmpeg, and a small JNI wrapper): videos play inside the app.
+    // 1.0.0: 1.1.0 needs compileSdk 37.
+    implementation("dev.jdtech.mpv:libmpv:1.0.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("com.google.android.material:material:1.12.0")
