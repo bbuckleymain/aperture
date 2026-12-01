@@ -22,7 +22,7 @@ if (!result.success) {
   process.exit(1);
 }
 
-const cssFiles = ["tokens.css", "base.css", "components.css", "pages.css", "player.css"];
+const cssFiles = ["tokens.css", "base.css", "components.css", "pages.css", "player.css", "mobile.css"];
 let css = "";
 for (const f of cssFiles) css += (await readFile(join(root, "styles", f), "utf8")) + "\n";
 await writeFile(join(dist, "app.css"), css);

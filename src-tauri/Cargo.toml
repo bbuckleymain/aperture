@@ -1,9 +1,13 @@
 [package]
 name = "aperture"
 version = "0.1.2"
-description = "A native Linux client for Stremio-compatible addons"
+description = "A native client for Stremio-compatible addons (Linux desktop and Android)"
 edition = "2021"
 license = "GPL-3.0-or-later"
+
+[lib]
+name = "aperture_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -14,6 +18,12 @@ aperture-core = { path = "../crates/core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net"] }
+
+# mpv inside the window: GTK (already part of Tauri on Linux) and libmpv loaded at run time.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+libloading = "0.9"
+libc = "0.2"
 
 # Stand-alone: the shell is built separately from the core workspace because
 # it needs WebKitGTK development packages.

@@ -1,7 +1,7 @@
 node_modules/
 target/
 ui/dist/
-src-tauri/gen/
+src-tauri/gen/schemas/
 src-tauri/target/
 .impeccable/mocks/
 .impeccable/review/
@@ -10,3 +10,5 @@ src-tauri/target/
 .taste-skill/inspect*/
 .impeccable/review/
 *.log
+dist/
+graphify-out/

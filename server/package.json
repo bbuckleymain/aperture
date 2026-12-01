@@ -1,0 +1,14 @@
+{
+  "name": "aperture-sync",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev",
+    "db:init": "wrangler d1 execute aperture-sync --remote --file=schema.sql",
+    "test": "bun test test"
+  },
+  "devDependencies": {
+    "wrangler": "^4"
+  }
+}

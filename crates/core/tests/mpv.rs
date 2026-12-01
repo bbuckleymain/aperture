@@ -65,6 +65,11 @@ async fn observes_properties_and_sends_commands() {
         );
     }
 
+    // The end of a file that was playing before we connected isn't ours.
+    push.send(json!({"event":"end-file","reason":"stop"}))
+        .unwrap();
+    push.send(json!({"event":"start-file","playlist_entry_id":2}))
+        .unwrap();
     push.send(prop("duration", json!(7200.0))).unwrap();
     push.send(prop("pause", json!(false))).unwrap();
     push.send(prop("time-pos", json!(12.5))).unwrap();
@@ -108,9 +113,14 @@ async fn observes_properties_and_sends_commands() {
     assert!(got.iter().any(
         |e| matches!(e, MpvEvent::Tracks { tracks } if tracks.len() == 1 && tracks[0].selected)
     ));
-    assert!(got
+    let ends: Vec<_> = got
         .iter()
-        .any(|e| matches!(e, MpvEvent::End { reason } if reason == "eof")));
+        .filter_map(|e| match e {
+            MpvEvent::End { reason } => Some(reason.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ends, ["eof"], "only the end of our own file is reported");
 
     // Commands are well-formed mpv IPC.
     h.set_pause(true);

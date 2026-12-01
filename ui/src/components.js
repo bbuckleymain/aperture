@@ -17,8 +17,8 @@ export function IconButton({ icon, label, size = 18, class: cls = "", ...rest })
   return html`<button class=${`icon-btn ${cls}`} aria-label=${label} title=${label} ...${rest}><${Icon} name=${icon} size=${size} /></button>`;
 }
 
-export function Switch({ checked, onChange, label }) {
-  return html`<button class="switch" role="switch" aria-checked=${checked} aria-label=${label} onClick=${() => onChange(!checked)}><span /></button>`;
+export function Switch({ checked, onChange, label, disabled }) {
+  return html`<button class="switch" role="switch" aria-checked=${checked} aria-label=${label} disabled=${disabled} onClick=${() => onChange(!checked)}><span /></button>`;
 }
 
 export function Segmented({ value, options, onChange, label }) {
@@ -78,6 +78,7 @@ export function ShelfMenu() {
       return;
     }
     const raf = requestAnimationFrame(() => setOpen(true));
+    const trigger = document.activeElement;
     const onKey = (e) => e.key === "Escape" && closeMenu();
     const onDown = (e) => ref.current && !ref.current.contains(e.target) && closeMenu();
     window.addEventListener("keydown", onKey);
@@ -87,6 +88,9 @@ export function ShelfMenu() {
       cancelAnimationFrame(raf);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("pointerdown", onDown, true);
+      // Closing hands focus back to the button that opened it, unless the user already moved on.
+      const now = document.activeElement;
+      if (trigger?.isConnected && (!now || now === document.body || ref.current?.contains(now))) trigger.focus({ preventScroll: true });
     };
   }, [menu]);
 
@@ -95,10 +99,13 @@ export function ShelfMenu() {
   const key = itemKey(meta);
   const W = 264;
   const left = Math.max(8, Math.min(rect.left, window.innerWidth - W - 8));
-  const below = rect.bottom + 6 + 360 < window.innerHeight;
+  // Open on the side with room for it (or the roomier side) and never run off the window.
+  const roomBelow = window.innerHeight - rect.bottom - 14;
+  const roomAbove = rect.top - 14;
+  const below = roomBelow >= 360 || roomBelow >= roomAbove;
   const style = below
-    ? { left: left + "px", top: rect.bottom + 6 + "px", transformOrigin: `${Math.max(0, rect.left - left + 12)}px top` }
-    : { left: left + "px", bottom: window.innerHeight - rect.top + 6 + "px", transformOrigin: `${Math.max(0, rect.left - left + 12)}px bottom` };
+    ? { left: left + "px", top: rect.bottom + 6 + "px", transformOrigin: `${Math.max(0, rect.left - left + 12)}px top`, "--popover-max": roomBelow + "px" }
+    : { left: left + "px", bottom: window.innerHeight - rect.top + 6 + "px", transformOrigin: `${Math.max(0, rect.left - left + 12)}px bottom`, "--popover-max": roomAbove + "px" };
   const saved = !!app.library[key];
 
   const create = (e) => {
@@ -108,7 +115,7 @@ export function ShelfMenu() {
     setDraft("");
   };
 
-  return html`<div class=${"popover " + (open ? "open" : "")} style=${style} ref=${ref} role="dialog" aria-label="Shelve this title">
+  return html`<div class="scrim" onClick=${closeMenu} aria-hidden="true"></div><div class=${"popover " + (open ? "open" : "")} style=${style} ref=${ref} role="dialog" aria-label="Shelve this title">
     <button class="menu-row" onClick=${() => A.toggleLibrary(meta)}>
       <${Icon} name=${saved ? "bookmarkFill" : "bookmark"} size=${16} />
       <span>${saved ? "In your library" : "Add to library"}</span>
@@ -119,7 +126,7 @@ export function ShelfMenu() {
       ${app.collections.length === 0 ? html`<div class="menu-empty">No shelves yet. Name your first one below.</div>` : null}
       ${app.collections.map((c) => {
         const on = c.items.includes(key);
-        return html`<button class="menu-row" key=${c.id} role="menuitemcheckbox" aria-checked=${on} onClick=${() => (on ? A.unshelve(key, c.id) : A.shelve(meta, c.id))}>
+        return html`<button class="menu-row" key=${c.id} aria-pressed=${on} onClick=${() => (on ? A.unshelve(key, c.id) : A.shelve(meta, c.id))}>
           <${Tile} name=${c.name} hue=${c.color} size=${20} />
           <span class="menu-name">${c.name}</span>
           ${on ? html`<${Icon} name="check" size=${16} />` : null}

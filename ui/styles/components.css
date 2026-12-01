@@ -1,8 +1,8 @@
 /* ---------- shell: sidebar, top bar and page share one ground ---------- */
 .boot { height: 100%; background: var(--ground); }
 .app { display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 100%; background: var(--ground); }
-.main-col { display: flex; flex-direction: column; min-width: 0; height: 100%; }
-.main { flex: 1; overflow-y: auto; overflow-x: hidden; }
+.main-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; }
+.main { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 .app.has-dock .main { padding-bottom: 104px; }
 
 .sidebar { display: flex; flex-direction: column; gap: 22px; padding: 14px 12px 14px; border-right: 1px solid var(--border); min-height: 0; overflow-y: auto; } /* taste-skill-ignore: shell rule, specified by the true-black-flat sheet */
@@ -23,9 +23,11 @@
 .side-section { display: flex; flex-direction: column; gap: 6px; min-height: 0; flex: 1; }
 .side-head { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 0 10px; font-size: var(--fs-small); font-weight: 500; color: var(--faint); }
 .side-new input { width: 100%; }
-.side-tabs { display: grid; gap: 2px; align-content: start; }
+/* Many shelves scroll inside their section, so Settings stays at the foot of the sidebar. The inset keeps focus rings visible. */
+.side-tabs { display: grid; gap: 2px; align-content: start; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 4px; margin: -4px; scrollbar-width: thin; }
 .side-hint { padding: 6px 10px; color: var(--faint); font-size: var(--fs-small); max-width: 26ch; }
 .side-foot { margin-top: auto; }
+.lbl-short { display: none; } /* phone bottom bar only, see mobile.css */
 .shelf-link .tab-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .shelf-link .tab-count { font-size: var(--fs-small); color: var(--faint); }
 .shelf-link.active { background: var(--surface); }
@@ -46,10 +48,14 @@
 .search input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: var(--text); height: 100%; }
 .search input::-webkit-search-cancel-button { appearance: none; }
 kbd { font: inherit; font-size: var(--fs-small); font-weight: 500; padding: 1px 7px; border-radius: 6px; background: var(--raised); color: var(--muted); }
-.status { display: flex; gap: 8px; align-items: center; }
+.status { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.search { min-width: 180px; } /* the status chips give way first in a narrow window */
 .chip { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 12px; border-radius: var(--r-ctl); background: var(--surface); color: var(--muted); font-size: var(--fs-small); font-weight: 500; white-space: nowrap; transition: color 150ms var(--ease-out), background-color 150ms var(--ease-out); }
 @media (hover: hover) and (pointer: fine) { a.chip:hover { color: var(--text); background: var(--raised); } }
-.chip .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.chip { min-width: 0; flex: 0 1 auto; }
+.chip > svg, .chip > .dot { flex: none; }
+.chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chip .dot { position: static; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); } /* .dot in player.css is a corner badge */
 .chip .dot.warn { background: var(--warning); }
 .chip.live { color: var(--text); }
 .chip.live .dot { animation: live 1.8s ease-in-out infinite; }
@@ -118,9 +124,10 @@ code { font-family: ui-monospace, "JetBrains Mono", monospace; font-size: 0.9em;
 /* ---------- floating things: popover, toasts ---------- */
 .popover { position: fixed; z-index: 50; width: 264px; padding: 8px; background: var(--raised); border-radius: 16px; box-shadow: var(--float); opacity: 0; transform: scale(0.96); transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out); } /* taste-skill-ignore: floating layer */
 .popover.open { opacity: 1; transform: none; }
+.popover { max-height: var(--popover-max, none); overflow-y: auto; overscroll-behavior: contain; }
 .menu-row { display: flex; align-items: center; gap: 12px; width: 100%; height: 36px; padding: 0 10px; border-radius: 10px; text-align: left; font-weight: 500; }
 .menu-row .menu-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.menu-row[aria-checked="true"] { color: var(--text); }
+.menu-row[aria-pressed="true"] { color: var(--text); }
 @media (hover: hover) and (pointer: fine) { .menu-row:hover { background: var(--control); } }
 .menu-sep { height: 1px; background: var(--control); margin: 6px 0; opacity: 0.6; } /* taste-skill-ignore: shell rule, specified by the true-black-flat sheet */
 .menu-label { padding: 0 10px; font-size: var(--fs-small); color: var(--faint); margin: 2px 0 4px; }
@@ -209,32 +216,3 @@ code { font-family: ui-monospace, "JetBrains Mono", monospace; font-size: 0.9em;
 .error-text { color: var(--negative); } .ok-text { color: var(--accent); }
 .grow { flex: 1; }
 .hint { color: var(--muted); margin: 0 0 16px; max-width: 70ch; }
-
-/* ---------- narrow windows: the sidebar folds into a bottom bar ---------- */
-@media (max-width: 760px) {
-  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
-  .main-col { grid-row: 1; }
-  .sidebar { grid-row: 2; flex-direction: row; align-items: center; gap: 0; padding: 4px 6px; border-right: 0; border-top: 1px solid var(--border); /* taste-skill-ignore: shell rule, specified by the true-black-flat sheet */ overflow: visible; }
-  .brand, .side-section { display: none; }
-  .sidebar nav { display: flex; flex: 1; justify-content: space-around; }
-  .side-foot { margin: 0; }
-  .side-link { width: 46px; height: 44px; padding: 0; justify-content: center; position: relative; }
-  .side-link > span:not(.nav-badge) { display: none; }
-  .nav-badge { position: absolute; top: 2px; right: 2px; margin: 0; }
-  .topbar { padding: 0 14px; height: 56px; }
-  .status { display: none; }
-  .page { padding: 16px 16px 40px; }
-  .featured { height: 280px; }
-  .featured-body { padding: 20px; }
-  .detail-inner { padding: 20px 16px 40px; }
-  .detail-head { grid-template-columns: 110px minmax(0, 1fr); gap: 16px; }
-  .detail-info h1 { font-size: 1.375rem; }
-  .app.has-dock .main { padding-bottom: 150px; }
-  .dock { left: 8px; right: 8px; bottom: 64px; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
-  .dock-scrub, .dock-end .menu-anchor, .dock-end .live-chip { display: none; }
-  .dock-center { grid-column: 2; grid-row: 1; }
-  .dock-end { grid-column: 2; grid-row: 1; justify-self: end; display: none; }
-  .stream-main { grid-template-columns: 54px minmax(0, 1fr); } .stream-meta { display: none; }
-  .ep-main { grid-template-columns: 96px minmax(0, 1fr); gap: 10px; }
-  .toasts { right: 12px; bottom: 76px; }
-}

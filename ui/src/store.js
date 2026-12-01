@@ -40,7 +40,10 @@ export const live = createStore({
   room: null,
   roomInvite: null,
   mpv: false,
+  mpvInside: false, // mpv can draw inside the window (desktop, libmpv installed)
+  external: false, // Android: some installed app can play a video link
   ready: false,
+  sync: { busy: false, error: "" },
 });
 export const useLive = () => useStore(live);
 
@@ -67,18 +70,27 @@ export const DEFAULTS = {
       subSize: 100,
       custom: { bg: "#0a0a0a", text: "#f5f5f5", accent: "#3dd6c3" },
     },
-    player: { autoNext: true, engine: "auto", quality: "auto", autoPick: true, preferSubs: true, reuseSource: true, audioLang: "original", subLang: "eng", subMode: "foreign" },
+    player: { autoNext: true, inside: true, engine: "auto", quality: "auto", autoPick: true, preferSubs: true, reuseSource: true, audioLang: "original", subLang: "eng", subMode: "foreign" },
     downloads: { dir: "", max: 2 },
     simkl: { clientId: "", token: "", user: "", autoScrobble: true, autoSync: true, lastSync: 0, pending: [] },
     together: { name: "", port: 8787, server: "" },
+    // Sync account. Stays on this device: token and key are never part of what is uploaded.
+    account: { server: "", user: "", token: "", key: "", auto: true, rev: 0, base: null, lastSync: 0 },
   },
 };
 
-function merge(base, over) {
-  if (Array.isArray(base) || typeof base !== "object" || base === null) return over ?? base;
+const isPlain = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+
+export function merge(base, over) {
+  if (!isPlain(base)) {
+    // A saved null (or a non-array where the default is a list) must not replace a list default.
+    if (Array.isArray(base)) return Array.isArray(over) ? over : base;
+    return over ?? base;
+  }
+  if (!isPlain(over)) return { ...base };
   const out = { ...base };
-  for (const k of Object.keys(over || {})) {
-    out[k] = k in base && base[k] && typeof base[k] === "object" && !Array.isArray(base[k]) ? merge(base[k], over[k]) : over[k];
+  for (const k of Object.keys(over)) {
+    out[k] = k in base && base[k] !== null ? merge(base[k], over[k]) : over[k];
   }
   return out;
 }
@@ -87,6 +99,7 @@ let data = structuredClone(DEFAULTS);
 const app = createStore(data);
 export const useApp = () => useStore(app);
 export const getApp = () => app.get();
+export const subscribeApp = (f) => app.subscribe(f);
 
 const persist = debounce(() => bridge.state.save(JSON.stringify(app.get())), 400);
 export const flushState = () => persist.flush();

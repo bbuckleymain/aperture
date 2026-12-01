@@ -8,11 +8,14 @@
     "dev": "bun run ui/build.ts --watch && bun run ui/dev.ts",
     "serve": "bun run ui/dev.ts",
     "relay": "cargo run -p aperture-core --bin aperture-relay --release",
-    "test": "bun test ui/test && cargo test -p aperture-core"
+    "test": "bun test ui/test server/test && cargo test -p aperture-core"
   },
   "dependencies": {
     "hls.js": "^1.5.0",
     "htm": "^3.1.1",
     "preact": "^10.24.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2"
   }
 }

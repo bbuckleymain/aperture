@@ -1,15 +1,15 @@
 // Starts playback on the right engine and owns the running session.
-// Engines: "mpv" (external window we remote-control) and "builtin" (the <video> player).
+// Engines: "mpv" (its own window, or drawn inside ours: `inside`) and "builtin" (the <video> player).
 import { createStore, useStore, live, getApp, toast, mutate } from "./store.js";
 import * as bridge from "./bridge.js";
 import * as A from "./actions.js";
-import { createTracker, announceMedia, mediaToast } from "./tracker.js";
+import { createTracker, announceMedia, mediaToast, WATCHED_AT } from "./tracker.js";
 import { onExit } from "./lifecycle.js";
 import { fetchMeta, fetchStreams, describeStream } from "./addons.js";
 import { pickStream, chooseTracks, mpvLangs } from "./pick.js";
-import { go, detailHref } from "./router.js";
+import { go, back, detailHref } from "./router.js";
 
-const EMPTY = { engine: null, info: null, pos: 0, dur: 0, paused: true, speed: 1, volume: 100, tracks: [], ended: false, busy: false };
+const EMPTY = { engine: null, inside: false, info: null, pos: 0, dur: 0, paused: true, speed: 1, volume: 100, tracks: [], ended: false, busy: false };
 export const playback = createStore(EMPTY);
 export const usePlayback = () => useStore(playback);
 
@@ -17,15 +17,25 @@ let tracker = null;
 let offMpv = null;
 let offExit = null;
 let currentSession = 0; // mpv events carry the session that sent them; anything else is stale
+let playGen = 0; // bumped by every play(): a slow playNext() gives up if something else started meanwhile
 
-/** mpv for anything the built-in player probably can't decode (HEVC, Atmos, MKV…), if mpv is installed. */
+/**
+ * The player that isn't built in: mpv on the desktop, another app on Android. The setting keeps
+ * the value "mpv" for both so saved state stays valid.
+ */
+export function otherPlayer() {
+  const l = live.get();
+  return l.mpv ? "mpv" : l.external ? "external" : null;
+}
+
+/** The other player for anything the built-in one probably can't decode (HEVC, Atmos, MKV…), when there is one. */
 export function chooseEngine(stream) {
   const pref = getApp().settings.player.engine;
-  const mpvOk = live.get().mpv;
-  if (stream.localPath && mpvOk && pref !== "builtin") return "mpv"; // a file on disk: mpv plays anything
+  const other = otherPlayer();
+  if (stream.localPath && other && pref !== "builtin") return other; // a file on disk: mpv plays anything
   if (pref === "builtin") return "builtin";
-  if (pref === "mpv") return mpvOk ? "mpv" : "builtin";
-  return mpvOk && !describeStream(stream).webSafe ? "mpv" : "builtin";
+  if (pref === "mpv") return other || "builtin";
+  return other && !describeStream(stream).webSafe ? other : "builtin";
 }
 
 // ---- automatic stream choice ----
@@ -83,9 +93,15 @@ export function followMedia(media, who) {
 
 /** info: { type, id, videoId, name, poster, …, stream:{url,title,addonName,bingeGroup,subtitles}, resumeAt? } */
 export async function play(info, { announce = true, engine } = {}) {
-  const chosen = engine || chooseEngine(info.stream);
+  playGen++;
+  let chosen = engine || chooseEngine(info.stream);
+  if (chosen === "mpv" && !live.get().mpv) chosen = otherPlayer() || "builtin"; // "other player" means an app on Android
   if (announce) announceMedia(info);
   rememberSource(info);
+  if (chosen === "external") {
+    await playExternal(info);
+    return;
+  }
   if (chosen === "builtin") {
     await stop();
     live.set((s) => ({ ...s, playing: info }));
@@ -98,44 +114,64 @@ export async function play(info, { announce = true, engine } = {}) {
 async function startMpv(info) {
   await stop();
   const mine = ++currentSession;
-  playback.set({ ...EMPTY, engine: "mpv", info, busy: true });
+  const inside = !!(live.get().mpvInside && getApp().settings.player.inside);
+  playback.set({ ...EMPTY, engine: "mpv", inside, info, busy: true });
+  if (inside && !location.hash.startsWith("#/watch")) location.hash = "#/watch";
   const resume = info.resumeAt ?? getApp().progress[A.watchedKey(info.type, info.videoId)]?.pos ?? 0;
   const prefs = getApp().settings.player;
   const mem = getApp().sources[sourceKey(info.type, info.id)] || {};
   let tracksApplied = false;
-  tracker = createTracker(
+  // This session's own tracker: the global one may already belong to a newer session.
+  const myTracker = createTracker(
     info,
     { seek: (t) => bridge.mpv.seek(t), pause: (p) => bridge.mpv.pause(p), speed: (r) => bridge.mpv.speed(r) },
     { onMedia: (m, who) => mediaToast(m, who, followMedia) },
   );
-  offExit = onExit(() => finishSession("quit"));
-  offMpv = await bridge.mpv.onEvent(async (ev) => {
+  const myOffExit = onExit(() => myTracker.finish("quit"));
+  tracker = myTracker;
+  offExit = myOffExit;
+  const myOffMpv = await bridge.mpv.onEvent(async (ev) => {
     if (ev.session !== mine) return; // a replaced mpv saying goodbye
     if (ev.kind === "state") {
       playback.set((s) => ({ ...s, busy: false, pos: ev.pos, dur: ev.dur || s.dur, paused: ev.paused, speed: ev.speed, volume: ev.volume }));
-      tracker?.update(ev);
+      myTracker.update(ev);
     } else if (ev.kind === "tracks") {
       playback.set((s) => ({ ...s, tracks: ev.tracks }));
       // The first time mpv lists the tracks, apply the viewer's language preferences.
       if (!tracksApplied && ev.tracks.some((t) => t.kind === "audio")) {
         tracksApplied = true;
         const want = chooseTracks(ev.tracks, prefs, mem);
-        if (want.audio != null) bridge.mpv.track("audio", want.audio);
-        if (want.sub != null) bridge.mpv.track("sub", want.sub);
+        if (want.audio != null) quiet(bridge.mpv.track("audio", want.audio));
+        if (want.sub != null) quiet(bridge.mpv.track("sub", want.sub));
       }
     } else if (ev.kind === "end") {
       if (ev.reason === "eof") {
         playback.set((s) => ({ ...s, ended: true }));
-        await finishSession("ended");
-        if (getApp().settings.player.autoNext && info.type === "series") await playNext(info);
+        await myTracker.finish("ended");
+        // Only if nothing else started while the final scrobble was in flight.
+        let next = false;
+        if (currentSession === mine && getApp().settings.player.autoNext && info.type === "series") {
+          next = await playNext(info).catch((e) => (toast(e.message, { kind: "error" }), false));
+        }
+        // mpv inside the window doesn't close by itself. A series waits on its "Next episode" card.
+        if (inside && !next && currentSession === mine && (info.type !== "series" || !location.hash.startsWith("#/watch"))) await leaveInside();
       } else if (ev.reason === "error") {
         toast("mpv couldn't play that stream. Try another one.", { kind: "error" });
+        if (inside && currentSession === mine) await leaveInside();
       }
     } else if (ev.kind === "closed") {
-      await finishSession("exit");
+      await myTracker.finish("exit");
       if (currentSession === mine) cleanup();
     }
   });
+  if (currentSession !== mine) {
+    // Another play() or stop() ran while we were subscribing: this session never starts.
+    myOffMpv();
+    myOffExit();
+    myTracker.dispose();
+    return;
+  }
+  offMpv = myOffMpv;
   try {
     // mpv gets the languages up front so it doesn't flash the wrong track; chooseTracks above covers the rest.
     const audioLang = mem.audioLang || (prefs.audioLang !== "original" ? prefs.audioLang : "");
@@ -145,6 +181,7 @@ async function startMpv(info) {
       start: resume,
       subtitles: [],
       session: mine,
+      embed: inside,
       alang: mpvLangs(audioLang),
       slang: mpvLangs(mem.subLang || prefs.subLang),
       subMode: mem.subOff ? "off" : mem.subLang ? "always" : prefs.subMode,
@@ -155,17 +192,60 @@ async function startMpv(info) {
   }
 }
 
-export const titleOf = (info) => (info.season != null ? `${info.name} · S${info.season} E${info.episode}` : info.name);
-
-async function finishSession(reason) {
-  const t = tracker;
-  if (t) await t.finish(reason);
+/** Close the in-window player: stop mpv and go back to where Play was pressed. */
+export async function leaveInside() {
+  await stop();
+  if (location.hash.startsWith("#/watch")) back();
 }
 
+// ---- another app's player (Android) ----
+
+let externalRun = null; // { token, info, tracker } while the viewer is in the other app
+let externalToken = 0;
+const NO_CONTROL = { seek() {}, pause() {}, speed() {} }; // we can't steer another app
+
+async function playExternal(info) {
+  await stop();
+  const resume = info.resumeAt ?? getApp().progress[A.watchedKey(info.type, info.videoId)]?.pos ?? 0;
+  const token = ++externalToken;
+  const err = await bridge.external.open({ url: info.stream.localPath || info.stream.url, title: titleOf(info), start: resume, token });
+  if (err) {
+    toast(err, { kind: "error" });
+    return;
+  }
+  externalRun?.tracker.dispose();
+  const tracker = createTracker(info, NO_CONTROL, { onMedia: (m, who) => mediaToast(m, who, followMedia) });
+  tracker.update({ pos: resume, dur: 0, paused: false }); // tells Simkl we started
+  externalRun = { token, info, tracker };
+}
+
+/** The other app closed. mpv-android, VLC and MX Player say where the viewer stopped (ms); others say nothing. */
+async function externalDone({ token, pos, dur, error }) {
+  const run = externalRun;
+  if (!run || run.token !== token) return;
+  externalRun = null;
+  if (error) {
+    run.tracker.dispose();
+    toast("That player couldn't open the stream.", { kind: "error" });
+    return;
+  }
+  const known = pos >= 0 && dur > 0;
+  if (known) run.tracker.update({ pos: pos / 1000, dur: dur / 1000, paused: true });
+  await run.tracker.finish("exit");
+  if (known && pos / dur >= WATCHED_AT && getApp().settings.player.autoNext && run.info.type === "series") await playNext(run.info);
+}
+bridge.external.onResult(externalDone);
+
+export const titleOf = (info) => (info.season != null ? `${info.name} · S${info.season} E${info.episode}` : info.name);
+
+const quiet = (p) => Promise.resolve(p).catch(() => {});
+
 function cleanup() {
+  if (playback.get().inside && location.hash.startsWith("#/watch")) back(); // mpv itself went away
   offMpv?.();
   offExit?.();
   offMpv = offExit = null;
+  tracker?.dispose(); // a session that failed to start still holds room listeners and a timer
   tracker = null;
   playback.set(EMPTY);
 }
@@ -174,15 +254,16 @@ function cleanup() {
 export async function stop() {
   if (playback.get().engine === "mpv") {
     const t = tracker;
-    currentSession++; // late events from the mpv we're closing now count as stale
+    const mine = ++currentSession; // late events from the mpv we're closing now count as stale
     offMpv?.();
     offExit?.();
     offMpv = offExit = null;
-    const quit = bridge.mpv.quit();
+    tracker = null;
+    const quit = quiet(bridge.mpv.quit());
     if (t) await t.finish("exit");
     await quit;
-    tracker = null;
-    playback.set(EMPTY);
+    // The final scrobble can take a while; don't wipe a session that started meanwhile.
+    if (currentSession === mine) playback.set(EMPTY);
   }
 }
 
@@ -199,11 +280,18 @@ export const controls = {
 /** Next episode: the picker reuses this episode's source (release group, then provider and quality). */
 export async function playNext(info) {
   const addons = getApp().addons;
+  const gen = playGen;
   playback.set((s) => ({ ...s, busy: true }));
   try {
     const meta = await fetchMeta(addons, info.type, info.id);
+    if (gen !== playGen) return false; // the viewer started something else meanwhile
     const vids = (meta?.videos || []).filter((x) => x.season > 0).sort((a, b) => a.season - b.season || a.episode - b.episode);
     const i = vids.findIndex((x) => x.id === info.videoId);
+    if (i < 0) {
+      // Not in the list (a special, or another addon's ids): vids[0] would restart the series.
+      go(detailHref(info.type, info.id, "v=" + encodeURIComponent(info.videoId)));
+      return false;
+    }
     const nxt = vids[i + 1];
     if (!nxt) {
       toast("That was the last episode");
@@ -212,6 +300,7 @@ export async function playNext(info) {
     const found = [];
     const { done } = fetchStreams(addons, info.type, nxt.id, (_, res) => Array.isArray(res) && found.push(...res));
     await done;
+    if (gen !== playGen) return false;
     const choice = pick(info.type, info.id, found);
     if (!choice) {
       go(detailHref(info.type, info.id, "v=" + encodeURIComponent(nxt.id)));

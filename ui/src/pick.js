@@ -39,7 +39,9 @@ const BAD_SOURCE = /\b(cam|hdcam|ts|hdts|telesync|tc|telecine|scr|screener|workp
 export function analyse(s) {
   const d = describeStream(s);
   const hints = s.behaviorHints || {};
-  const text = [s.name, s.title, s.description, hints.filename].filter(Boolean).join(" ");
+  // A ".ts" extension is an MPEG-TS container, not a telesync release.
+  const filename = String(hints.filename || "").replace(/\.ts$/i, "");
+  const text = [s.name, s.title, s.description, filename].filter(Boolean).join(" ");
   const langLine = (String(s.description || "").match(/languages?:\s*([^\n]+)/i) || [])[1] || "";
   const audioLangs = langLine
     .split(/[,/|]/)

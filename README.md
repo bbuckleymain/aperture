@@ -34,7 +34,19 @@ That builds the UI, compiles the Tauri shell in release mode, and installs `aper
 
 mpv comes from RPM Fusion on Fedora: `sudo dnf install mpv` (enable RPM Fusion first if you haven't).
 
+**mpv inside the window.** With libmpv installed (`sudo dnf install mpv-libs`), mpv draws inside Aperture under its own controls instead of opening a separate window, the way Stremio's desktop shell does it (libmpv render API on a GL surface under the transparent web view). Toggle it in **Settings → Playback**. Without libmpv, mpv keeps its own window. No-sudo setups can drop `libmpv.so.2` into `~/.local/share/aperture/libmpv/`.
+
 If the window is blank on some Nvidia or Wayland setups: `WEBKIT_DISABLE_DMABUF_RENDERER=1 aperture`.
+
+## Android
+
+Grab the latest `Aperture-…-android.N.apk` from [Releases](https://github.com/bbuckleymain/aperture/releases), open it on your phone and allow the install. Each build installs over the last one. Streams the built-in player can't decode (HEVC, Atmos, most MKV) open in a player app such as mpv-android, VLC or MX Player, and Aperture picks up where you stopped for resume and Simkl.
+
+To build one yourself you need the Android SDK and NDK, a JDK and the `aarch64-linux-android` and `x86_64-linux-android` Rust targets. Then run `scripts/release-android.sh` (the output goes in `dist/android/`), or add `--publish` to push the branch and attach the APK to a new GitHub release.
+
+## Account and sync
+
+Optional. Run your own tiny sync server on Cloudflare (free, nothing of yours needs to stay on) and Aperture keeps progress, library and addons in step across devices, end-to-end encrypted. Setup is in [`server/README.md`](server/README.md); then **Settings → Account**.
 
 ## First run
 

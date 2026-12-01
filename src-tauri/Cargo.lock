@@ -52,6 +52,9 @@ name = "aperture"
 version = "0.1.2"
 dependencies = [
  "aperture-core",
+ "gtk",
+ "libc",
+ "libloading",
  "serde",
  "serde_json",
  "tauri",

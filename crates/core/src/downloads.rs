@@ -62,7 +62,10 @@ struct Inner {
     dir: Mutex<PathBuf>,
     max: AtomicUsize,
     items: Mutex<Vec<Item>>,
+    /// Lock order: `items` before `flags`.
     flags: Mutex<HashMap<String, Arc<AtomicU8>>>,
+    /// Serialises saving and telling the listener, so an older snapshot never lands last.
+    save: Mutex<()>,
     persist: Option<PathBuf>,
     listener: Listener,
 }
@@ -100,12 +103,58 @@ fn sanitize(title: &str) -> String {
             }
         })
         .collect();
-    let cleaned = cleaned.trim().trim_matches('.').to_string();
-    let cleaned: String = cleaned.chars().take(120).collect();
+    let cleaned = cleaned.trim().trim_matches('.');
+    // Linux allows 255 bytes per name, and " (n).ext.part" still has to fit.
+    let mut end = 0;
+    for (i, c) in cleaned.char_indices().take(120) {
+        if i + c.len_utf8() > 200 {
+            break;
+        }
+        end = i + c.len_utf8();
+    }
+    let cleaned = cleaned[..end].trim_end();
     if cleaned.is_empty() {
         "download".into()
     } else {
-        cleaned
+        cleaned.to_string()
+    }
+}
+
+/// `Content-Range: bytes 100-199/1000` -> (Some(100), Some(1000)); `bytes */1000` -> (None, Some(1000)).
+fn content_range(v: &str) -> Option<(Option<u64>, Option<u64>)> {
+    let rest = v.trim().strip_prefix("bytes")?.trim_start();
+    let (range, total) = rest.split_once('/')?;
+    let total = total.trim().parse::<u64>().ok();
+    let start = match range.trim() {
+        "*" => None,
+        r => Some(r.split_once('-')?.0.trim().parse::<u64>().ok()?),
+    };
+    Some((start, total))
+}
+
+/// Send a request while still honouring pause and cancel, and give up on a
+/// server that accepts the connection but never answers.
+async fn send_watching(
+    rb: reqwest::RequestBuilder,
+    flag: &AtomicU8,
+) -> Result<Result<reqwest::Response, Outcome>, String> {
+    let send = rb.send();
+    tokio::pin!(send);
+    let deadline = Instant::now() + STALL_LIMIT;
+    loop {
+        tokio::select! {
+            res = &mut send => return res.map(Ok).map_err(|e| e.to_string()),
+            _ = tokio::time::sleep(Duration::from_millis(250)) => {
+                match flag.load(Ordering::SeqCst) {
+                    PAUSE => return Ok(Err(Outcome::Paused)),
+                    CANCEL => return Ok(Err(Outcome::Canceled)),
+                    _ => {}
+                }
+                if Instant::now() > deadline {
+                    return Err("The server did not answer".into());
+                }
+            }
+        }
     }
 }
 
@@ -160,12 +209,18 @@ impl Manager {
                 client: reqwest::Client::builder()
                     .user_agent(concat!("Aperture/", env!("CARGO_PKG_VERSION")))
                     .connect_timeout(Duration::from_secs(15))
+                    // Ranges count bytes of the encoded body, so a compressed reply
+                    // can't be resumed; ask for the file as it is.
+                    .no_gzip()
+                    .no_brotli()
+                    .no_deflate()
                     .build()
                     .expect("http client"),
                 dir: Mutex::new(dir),
                 max: AtomicUsize::new(max_concurrent.max(1)),
                 items: Mutex::new(items),
                 flags: Mutex::new(HashMap::new()),
+                save: Mutex::new(()),
                 persist,
                 listener,
             }),
@@ -248,49 +303,68 @@ impl Manager {
         Ok(item)
     }
 
+    // pause, resume and cancel look at the running flag under the items lock,
+    // the same lock `run` holds while it retires a finished transfer, so a
+    // request can't fall into the gap between the two.
+
     pub fn pause(&self, id: &str) {
-        if let Some(flag) = self.flag(id) {
-            flag.store(PAUSE, Ordering::SeqCst);
-            return;
-        }
-        self.update(id, |it| {
-            if it.status == Status::Queued {
-                it.status = Status::Paused;
+        {
+            let mut items = self.inner.items.lock().unwrap();
+            if let Some(flag) = self.inner.flags.lock().unwrap().get(id) {
+                flag.store(PAUSE, Ordering::SeqCst);
+                return;
             }
-        });
+            if let Some(it) = items.iter_mut().find(|i| i.id == id) {
+                if it.status == Status::Queued {
+                    it.status = Status::Paused;
+                }
+            }
+        }
         self.changed();
     }
 
     pub fn resume(&self, id: &str) {
-        self.update(id, |it| {
-            if matches!(
-                it.status,
-                Status::Paused | Status::Failed | Status::Canceled
-            ) {
-                it.status = Status::Queued;
-                it.error = None;
+        {
+            let mut items = self.inner.items.lock().unwrap();
+            if let Some(flag) = self.inner.flags.lock().unwrap().get(id) {
+                // Still running: undo a pause it hasn't acted on yet.
+                let _ = flag.compare_exchange(PAUSE, RUN, Ordering::SeqCst, Ordering::SeqCst);
+                return;
             }
-        });
+            if let Some(it) = items.iter_mut().find(|i| i.id == id) {
+                if matches!(
+                    it.status,
+                    Status::Paused | Status::Failed | Status::Canceled
+                ) {
+                    it.status = Status::Queued;
+                    it.error = None;
+                }
+            }
+        }
         self.changed();
         self.pump();
     }
 
     pub fn cancel(&self, id: &str) {
-        if let Some(flag) = self.flag(id) {
-            flag.store(CANCEL, Ordering::SeqCst);
-            return;
-        }
-        let path = self.find(id).map(|i| i.path);
+        let path = {
+            let mut items = self.inner.items.lock().unwrap();
+            if let Some(flag) = self.inner.flags.lock().unwrap().get(id) {
+                flag.store(CANCEL, Ordering::SeqCst);
+                return;
+            }
+            match items.iter_mut().find(|i| i.id == id) {
+                Some(it) if it.status != Status::Done => {
+                    it.status = Status::Canceled;
+                    it.downloaded = 0;
+                    it.speed = 0;
+                    Some(it.path.clone())
+                }
+                _ => None,
+            }
+        };
         if let Some(p) = path {
             let _ = std::fs::remove_file(part_path(&p));
         }
-        self.update(id, |it| {
-            if it.status != Status::Done {
-                it.status = Status::Canceled;
-                it.downloaded = 0;
-                it.speed = 0;
-            }
-        });
         self.changed();
     }
 
@@ -356,6 +430,7 @@ impl Manager {
 
     /// Persist and tell the UI.
     fn changed(&self) {
+        let _order = self.inner.save.lock().unwrap();
         let snapshot = self.list();
         if let Some(p) = &self.inner.persist {
             if let Ok(text) = serde_json::to_string(&snapshot) {
@@ -366,12 +441,15 @@ impl Manager {
     }
 
     fn notify(&self) {
+        let _order = self.inner.save.lock().unwrap();
         (self.inner.listener)(self.list());
     }
 
     fn pump(&self) {
-        let to_start: Vec<String> = {
+        let to_start: Vec<(String, Arc<AtomicU8>)> = {
             let mut items = self.inner.items.lock().unwrap();
+            // The flag goes in together with the status, so a cancel can't slip in between.
+            let mut flags = self.inner.flags.lock().unwrap();
             let max = self.inner.max.load(Ordering::SeqCst);
             let mut active = items
                 .iter()
@@ -385,7 +463,9 @@ impl Manager {
                 if it.status == Status::Queued {
                     it.status = Status::Downloading;
                     active += 1;
-                    ids.push(it.id.clone());
+                    let flag = Arc::new(AtomicU8::new(RUN));
+                    flags.insert(it.id.clone(), flag.clone());
+                    ids.push((it.id.clone(), flag));
                 }
             }
             ids
@@ -394,13 +474,7 @@ impl Manager {
             return;
         }
         self.changed();
-        for id in to_start {
-            let flag = Arc::new(AtomicU8::new(RUN));
-            self.inner
-                .flags
-                .lock()
-                .unwrap()
-                .insert(id.clone(), flag.clone());
+        for (id, flag) in to_start {
             let m = self.clone();
             self.inner
                 .handle
@@ -409,40 +483,59 @@ impl Manager {
     }
 
     async fn run(self, id: String, flag: Arc<AtomicU8>) {
-        let snapshot = self.find(&id);
-        let outcome = match snapshot {
-            Some(it) => self.download(&id, &it.url, &it.path, &flag).await,
+        // Keep the path: the entry may be removed while we run, and its
+        // partial file must still be cleaned up.
+        let target = self.find(&id).map(|it| (it.url, it.path));
+        let outcome = match &target {
+            Some((url, path)) => self.download(&id, url, path, &flag).await,
             None => Ok(Outcome::Canceled),
         };
-        self.inner.flags.lock().unwrap().remove(&id);
-        match outcome {
-            Ok(Outcome::Done) => self.update(&id, |it| {
-                it.status = Status::Done;
+        let canceled = {
+            let mut items = self.inner.items.lock().unwrap();
+            let last = self
+                .inner
+                .flags
+                .lock()
+                .unwrap()
+                .remove(&id)
+                .map(|f| f.load(Ordering::SeqCst));
+            // A pause or cancel that arrived after the transfer stopped still counts.
+            let outcome = match (outcome, last) {
+                (Ok(Outcome::Done), _) => Ok(Outcome::Done),
+                (_, Some(CANCEL)) => Ok(Outcome::Canceled),
+                (Err(_), Some(PAUSE)) => Ok(Outcome::Paused),
+                (o, _) => o,
+            };
+            let canceled = matches!(outcome, Ok(Outcome::Canceled));
+            if let Some(it) = items.iter_mut().find(|i| i.id == id) {
                 it.speed = 0;
-                it.error = None;
-                if let Some(t) = it.total {
-                    it.downloaded = t;
+                match outcome {
+                    Ok(Outcome::Done) => {
+                        it.status = Status::Done;
+                        it.error = None;
+                        if let Some(t) = it.total {
+                            it.downloaded = t;
+                        }
+                    }
+                    // Resumed again before the pause took effect.
+                    Ok(Outcome::Paused) if last == Some(RUN) => it.status = Status::Queued,
+                    Ok(Outcome::Paused) => it.status = Status::Paused,
+                    Ok(Outcome::Canceled) => {
+                        it.status = Status::Canceled;
+                        it.downloaded = 0;
+                    }
+                    Err(e) => {
+                        it.status = Status::Failed;
+                        it.error = Some(e);
+                    }
                 }
-            }),
-            Ok(Outcome::Paused) => self.update(&id, |it| {
-                it.status = Status::Paused;
-                it.speed = 0;
-            }),
-            Ok(Outcome::Canceled) => {
-                if let Some(it) = self.find(&id) {
-                    let _ = std::fs::remove_file(part_path(&it.path));
-                }
-                self.update(&id, |it| {
-                    it.status = Status::Canceled;
-                    it.downloaded = 0;
-                    it.speed = 0;
-                });
             }
-            Err(e) => self.update(&id, |it| {
-                it.status = Status::Failed;
-                it.speed = 0;
-                it.error = Some(e);
-            }),
+            canceled
+        };
+        if canceled {
+            if let Some((_, path)) = &target {
+                let _ = std::fs::remove_file(part_path(path));
+            }
         }
         self.changed();
         self.pump();
@@ -467,36 +560,63 @@ impl Manager {
             .unwrap_or(0);
 
         let mut attempt = 0;
-        let (resp, resumed) = loop {
+        let (resp, resumed, range_total) = loop {
             attempt += 1;
             let mut rb = self.inner.client.get(url);
             if existing > 0 {
                 rb = rb.header(reqwest::header::RANGE, format!("bytes={existing}-"));
             }
-            let resp = rb.send().await.map_err(|e| e.to_string())?;
+            let resp = match send_watching(rb, flag).await? {
+                Ok(resp) => resp,
+                Err(stopped) => return Ok(stopped),
+            };
             let status = resp.status().as_u16();
-            if status == 416 && attempt < 2 {
-                // Our partial file doesn't fit the remote file any more; start over.
-                let _ = tokio::fs::remove_file(&part).await;
-                existing = 0;
-                continue;
+            let range = resp
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(content_range);
+            if status == 416 && existing > 0 {
+                if let Some((None, Some(t))) = range {
+                    if t == existing {
+                        // The partial file already holds all of it (paused at the very end).
+                        tokio::fs::rename(&part, path)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        self.update(id, |it| {
+                            it.total = Some(t);
+                            it.downloaded = t;
+                        });
+                        return Ok(Outcome::Done);
+                    }
+                }
+                if attempt < 2 {
+                    // Our partial file doesn't fit the remote file any more; start over.
+                    let _ = tokio::fs::remove_file(&part).await;
+                    existing = 0;
+                    continue;
+                }
             }
             if status == 206 && existing > 0 {
-                break (resp, true);
+                if let Some((Some(start), total)) = range {
+                    if start == existing {
+                        break (resp, true, total);
+                    }
+                }
+                // Not the range we asked for: appending it would corrupt the file.
+                if attempt < 2 {
+                    existing = 0;
+                    continue;
+                }
             }
             if status == 200 {
-                break (resp, false);
+                break (resp, false, None);
             }
             return Err(format!("The server answered HTTP {status}"));
         };
 
         let total = if resumed {
-            resp.headers()
-                .get(reqwest::header::CONTENT_RANGE)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.rsplit('/').next())
-                .and_then(|v| v.parse::<u64>().ok())
-                .or_else(|| resp.content_length().map(|l| l + existing))
+            range_total.or_else(|| resp.content_length().map(|l| l + existing))
         } else {
             existing = 0;
             resp.content_length()
@@ -594,6 +714,212 @@ mod tests {
         assert_eq!(sanitize("   "), "download");
         assert_eq!(sanitize("a/b"), "a_b");
         assert!(!sanitize("..").contains('.'));
+    }
+
+    #[test]
+    fn long_titles_fit_a_linux_file_name() {
+        let s = sanitize(&"日本語".repeat(100));
+        assert!(s.len() <= 200, "{} bytes", s.len());
+        assert!(s.chars().all(|c| "日本語".contains(c)));
+        assert_eq!(sanitize(&"a".repeat(300)).len(), 120);
+    }
+
+    #[test]
+    fn content_range_parsing() {
+        assert_eq!(
+            content_range("bytes 100-199/1000"),
+            Some((Some(100), Some(1000)))
+        );
+        assert_eq!(content_range("bytes 5-9/*"), Some((Some(5), None)));
+        assert_eq!(content_range("bytes */1000"), Some((None, Some(1000))));
+        assert_eq!(content_range("garbage"), None);
+        assert_eq!(content_range("bytes x-9/10"), None);
+    }
+
+    use tokio::io::AsyncReadExt;
+    use tokio::net::TcpListener;
+
+    const N: usize = 50_000;
+
+    fn byte(i: usize) -> u8 {
+        (i % 251) as u8
+    }
+
+    /// A one-trick HTTP server: `reply` gets the requested range start and returns the raw response.
+    /// With `reply == None` it accepts and then never answers.
+    async fn serve(reply: Option<fn(Option<usize>) -> Vec<u8>>) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let (mut s, _) = listener.accept().await.unwrap();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let n = s.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                    let start = req.lines().find_map(|l| {
+                        l.strip_prefix("range: bytes=")?
+                            .trim_end_matches('-')
+                            .parse::<usize>()
+                            .ok()
+                    });
+                    match reply {
+                        Some(f) => {
+                            let _ = s.write_all(&f(start)).await;
+                        }
+                        None => tokio::time::sleep(Duration::from_secs(60)).await,
+                    }
+                });
+            }
+        });
+        format!("http://{addr}/movie.mkv")
+    }
+
+    fn whole(status: &str, extra: &str) -> Vec<u8> {
+        let mut r =
+            format!("HTTP/1.1 {status}\r\n{extra}Content-Length: {N}\r\nConnection: close\r\n\r\n")
+                .into_bytes();
+        r.extend((0..N).map(byte));
+        r
+    }
+
+    fn manager_with(dir: &Path, items: Vec<Item>) -> Manager {
+        let persist = dir.join("downloads.json");
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(&persist, serde_json::to_string(&items).unwrap()).unwrap();
+        Manager::new(
+            Handle::current(),
+            dir.to_path_buf(),
+            Some(persist),
+            2,
+            Arc::new(|_| {}),
+        )
+    }
+
+    fn paused_item(url: String, path: &Path) -> Item {
+        Item {
+            id: "x".into(),
+            url,
+            title: "Movie".into(),
+            filename: "movie.mkv".into(),
+            path: path.to_string_lossy().into_owned(),
+            total: Some(N as u64),
+            downloaded: 0,
+            status: Status::Paused,
+            error: None,
+            speed: 0,
+            added_at: 0,
+            meta: serde_json::Value::Null,
+        }
+    }
+
+    async fn wait_for(m: &Manager, id: &str, want: Status) -> Item {
+        for _ in 0..200 {
+            if let Some(it) = m.find(id) {
+                if it.status == want {
+                    return it;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("never reached {want:?}: {:?}", m.list());
+    }
+
+    fn temp() -> PathBuf {
+        std::env::temp_dir().join(format!("aperture-dlu-{}", uuid::Uuid::new_v4()))
+    }
+
+    #[tokio::test]
+    async fn wrong_range_is_not_appended() {
+        // Answers every Range with 206 but always from byte 0.
+        let url = serve(Some(|start| match start {
+            Some(_) => whole(
+                "206 Partial Content",
+                &format!("Content-Range: bytes 0-{}/{N}\r\n", N - 1),
+            ),
+            None => whole("200 OK", ""),
+        }))
+        .await;
+        let dir = temp();
+        let path = dir.join("movie.mkv");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(part_path(&path.to_string_lossy()), vec![7u8; 1000]).unwrap();
+        let m = manager_with(&dir, vec![paused_item(url, &path)]);
+        m.resume("x");
+        wait_for(&m, "x", Status::Done).await;
+        let data = std::fs::read(&path).unwrap();
+        assert_eq!(data.len(), N);
+        assert!(data.iter().enumerate().all(|(i, b)| *b == byte(i)));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn complete_part_finishes_on_416() {
+        let url = serve(Some(|start| match start {
+            Some(_) => format!(
+                "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{N}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            .into_bytes(),
+            None => b"HTTP/1.1 500 Nope\r\nContent-Length: 0\r\n\r\n".to_vec(),
+        }))
+        .await;
+        let dir = temp();
+        let path = dir.join("movie.mkv");
+        std::fs::create_dir_all(&dir).unwrap();
+        let full: Vec<u8> = (0..N).map(byte).collect();
+        std::fs::write(part_path(&path.to_string_lossy()), &full).unwrap();
+        let m = manager_with(&dir, vec![paused_item(url, &path)]);
+        m.resume("x");
+        let done = wait_for(&m, "x", Status::Done).await;
+        assert_eq!(done.downloaded, N as u64);
+        assert_eq!(std::fs::read(&path).unwrap(), full);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn pause_and_cancel_work_while_the_server_is_silent() {
+        let url = serve(None).await;
+        let dir = temp();
+        let m = manager_with(&dir, vec![]);
+        let a = m
+            .add(AddRequest {
+                url: url.clone(),
+                title: "A".into(),
+                meta: serde_json::Value::Null,
+            })
+            .unwrap();
+        wait_for(&m, &a.id, Status::Downloading).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        m.pause(&a.id);
+        wait_for(&m, &a.id, Status::Paused).await;
+
+        m.resume(&a.id);
+        wait_for(&m, &a.id, Status::Downloading).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        m.cancel(&a.id);
+        let it = wait_for(&m, &a.id, Status::Canceled).await;
+        assert!(!part_path(&it.path).exists());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn removing_a_running_download_leaves_no_part_file() {
+        let url = serve(None).await;
+        let dir = temp();
+        let m = manager_with(&dir, vec![]);
+        let a = m
+            .add(AddRequest {
+                url,
+                title: "A".into(),
+                meta: serde_json::Value::Null,
+            })
+            .unwrap();
+        wait_for(&m, &a.id, Status::Downloading).await;
+        m.remove(&a.id, true);
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert!(m.inner.flags.lock().unwrap().is_empty(), "task finished");
+        assert!(!part_path(&a.path).exists());
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

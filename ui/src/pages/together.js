@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { html, Icon, hueIndex } from "../util.js";
 import { useApp, useLive, live, mutate, toast } from "../store.js";
 import { Button, Field, IconButton, Switch, hueVar } from "../components.js";
@@ -56,7 +56,7 @@ function Host() {
     <label class="inline-switch"><${Switch} checked=${hostOnly} label="Only I control playback" onChange=${setHostOnly} /><span>Only I control playback</span></label>
     ${err ? html`<p class="error-text" role="alert">${err}</p>` : null}
     <${Button} variant="primary" icon="users" type="submit" disabled=${busy || !code.trim()}>${busy ? "Starting…" : "Start hosting"}</${Button}>
-    ${!bridge.isDesktop ? html`<p class="muted small">Hosting is a desktop-app feature. In this browser preview, run <code>bun run relay</code> and join it as a guest.</p>` : null}
+    ${!bridge.isDesktop ? html`<p class="muted small">Hosting needs the app. In this browser preview, run <code>bun run relay</code> and join it as a guest.</p>` : null}
   </form>`;
 }
 
@@ -122,6 +122,11 @@ function InRoom({ room }) {
       setTimeout(() => setCopied(false), 1600);
     } else toast("Couldn't copy. Select the invite text instead.", { kind: "error" });
   };
+  const share = async () => {
+    const how = await bridge.sys.share(invite, "Watch together on Aperture");
+    if (how === "copied") toast("Invite copied");
+    else if (how === "failed") toast("Couldn't share. Select the invite text instead.", { kind: "error" });
+  };
   const media = room.media;
   return html`<div class="room">
     <section class="panel">
@@ -130,7 +135,7 @@ function InRoom({ room }) {
         ${room.peers.map((p) => html`<li key=${p.id}><span class="avatar" style=${{ "--tint": hueVar(hueIndex(p.name)) }}>${p.name.charAt(0).toUpperCase()}</span><span>${p.name}${p.id === room.me ? " (you)" : ""}</span>${p.id === room.host ? html`<span class="pill">Host</span>` : null}</li>`)}
       </ul>
       <${Field} label="Invite" hint=${room.ownsRelay ? "Friends on your network can use this as is. For friends elsewhere, use your Tailscale address or forward the port (see below)." : "Anyone with this and the password can join."}>
-        <span class="with-btn"><input readonly value=${invite} onFocus=${(e) => e.target.select()} /><${Button} icon=${copied ? "check" : "copy"} onClick=${copy} type="button">${copied ? "Copied" : "Copy"}</${Button}></span>
+        <span class="with-btn"><input readonly value=${invite} onFocus=${(e) => e.target.select()} /><${Button} icon=${copied ? "check" : "copy"} onClick=${copy} type="button">${copied ? "Copied" : "Copy"}</${Button}>${bridge.isAndroid ? html`<${Button} icon="link" onClick=${share} type="button">Share</${Button}>` : null}</span>
       </${Field}>
       <div class="row">
         <${Button} variant="primary" icon="compass" onClick=${() => go("#/discover")}>Choose something to watch</${Button}>
@@ -151,8 +156,13 @@ function InRoom({ room }) {
 
 function Chat({ room }) {
   const [text, setText] = useState("");
+  const log = useRef();
+  // New messages land at the bottom; keep them in view.
+  useEffect(() => {
+    log.current?.scrollTo({ top: log.current.scrollHeight });
+  }, [room.chat.length]);
   return html`<div class="chat-inline">
-    <div class="chat-log">
+    <div class="chat-log" ref=${log}>
       ${room.chat.length === 0 ? html`<div class="chat-sys">Say hi.</div>` : null}
       ${room.chat.map((m, i) => (m.sys ? html`<div class="chat-sys" key=${i}>${m.text}</div>` : html`<div class=${"chat-msg" + (m.mine ? " mine" : "")} key=${i}><b>${m.name}</b><span>${m.text}</span></div>`))}
     </div>

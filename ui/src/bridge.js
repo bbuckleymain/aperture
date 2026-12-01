@@ -3,7 +3,13 @@
 import { uid } from "./util.js";
 
 const T = window.__TAURI__;
+/** True inside the Tauri shell, on any platform (Linux desktop or Android). */
 export const isDesktop = !!(T && T.core);
+const params = new URLSearchParams(location.search);
+/** Android app. `?android` simulates it in a desktop browser so the phone UI can be checked. */
+export const isAndroid = (isDesktop && /Android/i.test(navigator.userAgent)) || (!isDesktop && params.has("android"));
+/** The small Kotlin bridge in MainActivity (absent on desktop and in a browser). */
+const native = isDesktop && isAndroid ? window.ApertureAndroid : null;
 
 const invoke = async (cmd, args) => {
   try {
@@ -133,10 +139,11 @@ export const downloads = {
     return dir || "~/Videos/Aperture (browser preview, nothing is written)";
   },
   async onChange(cb) {
-    dlListeners.add(cb);
+    // On desktop the Tauri listener is the only one; the set is for the browser mock.
     if (isDesktop) {
       return T.event.listen("downloads", (e) => cb(e.payload));
     }
+    dlListeners.add(cb);
     return () => dlListeners.delete(cb);
   },
 };
@@ -154,10 +161,46 @@ export const relay = {
 // ---------- system ----------
 
 export const sys = {
-  openPath: (path) => (isDesktop ? invoke("open_path", { path }) : Promise.reject(new Error("Only available in the desktop app"))),
+  openPath: (path) => {
+    if (isAndroid) return Promise.reject(new Error("Android keeps downloads inside the app. Play them from here."));
+    return isDesktop ? invoke("open_path", { path }) : Promise.reject(new Error("Only available in the desktop app"));
+  },
+  /** Open a web page in the system browser. */
+  openUrl: async (url) => {
+    // Only web pages: on desktop this goes to xdg-open, which would also run file: or app links.
+    url = String(url || "");
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = "https://" + url; // "simkl.com/pin"
+    if (!/^https?:\/\//i.test(url)) throw new Error("Only web links can be opened");
+    if (native) native.openUrl(url);
+    else if (isDesktop && !isAndroid) await invoke("open_path", { path: url });
+    else window.open(url, "_blank", "noopener");
+  },
+  /** The system share sheet where there is one; otherwise copy. Returns "shared" | "copied" | "failed". */
+  async share(text, title) {
+    if (native) {
+      native.share(text, title);
+      return "shared";
+    }
+    if (navigator.share && isAndroid) {
+      try {
+        await navigator.share({ text, title });
+        return "shared";
+      } catch {
+        /* cancelled, or not allowed: fall through to copy */
+      }
+    }
+    return (await sys.copy(text)) ? "copied" : "failed";
+  },
+  /** Colour the system bars like the page. Only matters on Android. */
+  chrome: (ground, lightBars) => native?.setChrome(ground, !!lightBars),
+  keepAwake: (on) => native?.keepAwake(!!on),
   mpvAvailable: async () => (isDesktop ? invoke("mpv_available") : new URLSearchParams(location.search).has("mpv")),
   assetUrl: (path) => (isDesktop ? T.core.convertFileSrc(path) : null),
   async fullscreen(on) {
+    if (native) {
+      native.setImmersive(on, true);
+      return;
+    }
     if (isDesktop && T.window) {
       await T.window.getCurrentWindow().setFullscreen(on);
       return;
@@ -173,6 +216,29 @@ export const sys = {
       return false;
     }
   },
+};
+
+// ---------- another app's player (Android) ----------
+
+let externalCb = null;
+window.__apertureExternalResult = (r) => externalCb?.(r);
+
+/**
+ * Android has no mpv to remote-control. Instead the stream goes to whatever video player is
+ * installed (mpv-android, VLC, MX Player), and those report where the viewer stopped.
+ */
+export const external = {
+  available: async () => (native ? !!native.hasVideoPlayer() : isAndroid && !isDesktop && params.has("player")),
+  /** Resolves to "" when the player opened, or a message to show. */
+  async open({ url, title, start = 0, token = 0 }) {
+    if (native) return native.openExternal(url, title, Math.round(start * 1000), token) || "";
+    if (isAndroid && !isDesktop) {
+      window.open(url, "_blank", "noopener");
+      return "";
+    }
+    return "No other player on this device.";
+  },
+  onResult: (cb) => void (externalCb = cb),
 };
 
 // ---------- mpv (external player we remote-control) ----------
@@ -229,8 +295,10 @@ function mockMpv(start, title, session) {
 }
 
 export const mpv = {
-  async play({ url, title, start = 0, subtitles = [], alang = "", slang = "", subMode = "foreign", session = 0 }) {
-    if (isDesktop) return invoke("mpv_play", { url, title, start, subtitles, alang, slang, subMode, session });
+  /** mpv can draw inside the Aperture window (libmpv installed). Browser preview: `?mpv&inside`. */
+  embedded: async () => (isDesktop ? invoke("mpv_embedded").catch(() => false) : params.has("mpv") && params.has("inside")),
+  async play({ url, title, start = 0, subtitles = [], alang = "", slang = "", subMode = "foreign", session = 0, embed = false }) {
+    if (isDesktop) return invoke("mpv_play", { url, title, start, subtitles, alang, slang, subMode, session, embed });
     if (!new URLSearchParams(location.search).has("mpv")) throw new Error("mpv needs the desktop app");
     mockMpv(start, title, session);
   },
@@ -242,8 +310,9 @@ export const mpv = {
   subAdd: (url, title, lang) => (isDesktop ? invoke("mpv_sub_add", { url, title, lang }) : undefined),
   quit: () => (isDesktop ? invoke("mpv_quit") : mpvMock?.stop()),
   async onEvent(cb) {
-    mpvListeners.add(cb);
+    // Desktop: only the Tauri listener (adding to the mock's set too leaked one callback per session).
     if (isDesktop) return T.event.listen("mpv", (e) => cb(e.payload));
+    mpvListeners.add(cb);
     return () => mpvListeners.delete(cb);
   },
 };

@@ -7,10 +7,12 @@ import { QUALITY_OPTIONS } from "../pick.js";
 import { fetchManifest, normalizeUrl, clearAddonCache, CINEMETA, catalogsOf } from "../addons.js";
 import * as bridge from "../bridge.js";
 import * as simkl from "../simkl.js";
+import * as sync from "../sync.js";
 import { href } from "../router.js";
 
 const TABS = [
   ["appearance", "Appearance", "sun"],
+  ["account", "Account", "users"],
   ["addons", "Addons", "plus"],
   ["playback", "Playback", "play"],
   ["downloads", "Downloads", "download"],
@@ -58,17 +60,15 @@ function Appearance() {
         </div>`
       : null}
 
-    <div class="group">
     ${a.theme !== "custom"
-      ? html`<${Row} title="Data colour" hint="Marks progress, live rooms and what's new. Never buttons or navigation.">
+      ? html`<div class="group"><${Row} title="Data colour" hint="Marks progress, live rooms and what's new. Never buttons or navigation.">
           <div class="swatches" role="radiogroup" aria-label="Accent colour">
             <button class=${"swatch default" + (a.hue == null ? " on" : "")} role="radio" aria-checked=${a.hue == null} aria-label="Theme default" onClick=${() => set("appearance.hue", null)}>Auto</button>
             ${ACCENT_HUES.map((h) => html`<button key=${h.h} role="radio" aria-checked=${a.hue === h.h} aria-label=${h.name} title=${h.name} class=${"swatch" + (a.hue === h.h ? " on" : "")} style=${{ background: `oklch(0.8 0.15 ${h.h})` }} onClick=${() => set("appearance.hue", h.h)} />`)}
           </div>
           <input type="range" min="0" max="360" value=${a.hue ?? 85} aria-label="Accent hue" onInput=${(e) => set("appearance.hue", +e.target.value)} />
-        </${Row}>`
+        </${Row}></div>`
       : null}
-    </div>
 
     <h2>Layout</h2>
     <div class="group">
@@ -168,7 +168,9 @@ const LANGS = [["eng", "English"], ["spa", "Spanish"], ["fre", "French"], ["ger"
 
 function Playback() {
   const p = useApp().settings.player;
-  const { mpv } = useLive();
+  const { mpv, mpvInside, external } = useLive();
+  const android = bridge.isAndroid;
+  const other = mpv || external;
   const langs = html`${LANGS.map(([c, n]) => html`<option value=${c}>${n}</option>`)}`;
   return html`<div>
     <h2>Choosing a stream</h2>
@@ -189,7 +191,7 @@ function Playback() {
 
     <h2>Audio and subtitles</h2>
     <div class="group">
-    <${Row} title="Audio language" hint="Streams listing it rank higher, and mpv starts on that track. “Original” leaves the file's default.">
+    <${Row} title="Audio language" hint=${android ? "Streams listing it rank higher. “Original” leaves the file's default." : "Streams listing it rank higher, and mpv starts on that track. “Original” leaves the file's default."}>
       <select value=${p.audioLang} onChange=${(e) => set("player.audioLang", e.target.value)} aria-label="Audio language"><option value="original">Original</option>${langs}</select>
     </${Row}>
     <${Row} title="Subtitle language"><select value=${p.subLang} onChange=${(e) => set("player.subLang", e.target.value)} aria-label="Subtitle language">${langs}</select></${Row}>
@@ -200,20 +202,30 @@ function Playback() {
 
     <h2>Player</h2>
     <div class="group">
-    <${Row} title="Player" hint=${mpv ? "Auto sends HEVC, Dolby Vision, Atmos and MKV streams to mpv, and everything else to the built-in player." : "mpv isn't installed, so everything plays in the built-in player. Most debrid streams need mpv."}>
-      <${Segmented} label="Player" value=${p.engine} onChange=${(v) => set("player.engine", v)} options=${[{ value: "auto", label: "Auto" }, { value: "mpv", label: "mpv" }, { value: "builtin", label: "Built-in" }]} />
+    <${Row} title="Player" hint=${mpv ? "Auto sends HEVC, Dolby Vision, Atmos and MKV streams to mpv, and everything else to the built-in player." : external ? "Auto sends HEVC, Dolby Vision, Atmos and MKV streams to your video player app, and everything else to the built-in player." : android ? "No video player app is installed, so everything plays in the built-in player. Most debrid streams need one." : "mpv isn't installed, so everything plays in the built-in player. Most debrid streams need mpv."}>
+      <${Segmented} label="Player" value=${p.engine} onChange=${(v) => set("player.engine", v)} options=${[{ value: "auto", label: "Auto" }, { value: "mpv", label: android ? "Other app" : "mpv" }, { value: "builtin", label: "Built-in" }]} />
     </${Row}>
+    ${!android && mpv
+      ? html`<${Row} title="Play mpv inside Aperture" hint=${mpvInside ? "Videos play in this window with Aperture's controls. Off opens mpv in its own window." : "Needs libmpv: sudo dnf install mpv-libs, then restart Aperture. Until then mpv opens in its own window."}>
+          <${Switch} checked=${p.inside && mpvInside} disabled=${!mpvInside} label="Play mpv inside Aperture" onChange=${(v) => set("player.inside", v)} />
+        </${Row}>`
+      : null}
     <${Row} title="Play next episode automatically" hint="Starts the next episode from the same source when one ends.">
       <${Switch} checked=${p.autoNext} label="Autoplay next" onChange=${(v) => set("player.autoNext", v)} />
     </${Row}>
-    <${Row} title="mpv" hint=${mpv ? "Found. It starts from Aperture and is controlled from the Now Playing bar." : "Install it for codecs the built-in player can't handle (HEVC, AC3, DTS)."}>
-      ${mpv ? html`<span class="pill ok">mpv ready</span>` : html`<code>sudo dnf install mpv</code>`}
-    </${Row}>
+    ${android
+      ? html`<${Row} title="Video player app" hint=${external ? "Found. Streams open in it, and mpv-android, MX Player and VLC tell Aperture where you stopped, so resume and Simkl keep working." : "Install mpv, VLC or MX Player for codecs the built-in player can't handle (HEVC, AC3, DTS)."}>
+          ${external ? html`<span class="pill ok">Player ready</span>` : html`<span class="pill">None found</span>`}
+        </${Row}>`
+      : html`<${Row} title="mpv" hint=${mpv ? "Found. It starts from Aperture and is controlled from the Now Playing bar." : "Install it for codecs the built-in player can't handle (HEVC, AC3, DTS)."}>
+          ${mpv ? html`<span class="pill ok">mpv ready</span>` : html`<code>sudo dnf install mpv</code>`}
+        </${Row}>`}
     </div>
-    <h3>Keyboard (built-in player)</h3>
+    ${android ? html`<h3>Touch (built-in player)</h3>
+    <dl class="keys">${[["Tap", "Show or hide the controls"], ["Double-tap the left or right side", "Back or forward 10 s"], ["Double-tap the middle", "Play or pause"]].map(([k, d]) => html`<div key=${k}><dt>${k}</dt><dd>${d}</dd></div>`)}</dl>` : html`<h3>Keyboard (built-in player)</h3>
     <dl class="keys">
       ${[["Space / K", "Play or pause"], ["← / J", "Back 10 s (Shift: 30 s)"], ["→ / L", "Forward 10 s (Shift: 30 s)"], ["↑ ↓", "Volume"], ["M", "Mute"], ["F", "Full screen"], ["C", "Subtitles on or off"], ["N", "Next episode"], ["[ ]", "Slower or faster"], ["Esc", "Leave full screen or the player"], ["/", "Search"]].map(([k, d]) => html`<div><dt><kbd>${k}</kbd></dt><dd>${d}</dd></div>`)}
-    </dl>
+    </dl>`}
   </div>`;
 }
 
@@ -234,10 +246,12 @@ function Downloads() {
   return html`<div>
     <h2>Downloads</h2>
     <div class="group">
-    <${Row} title="Save to" hint=${downloadDir ? `Currently ${downloadDir}` : "Defaults to ~/Videos/Aperture"}>
+    ${bridge.isAndroid
+      ? html`<${Row} title="Saved in the app" hint="Downloads live in Aperture's own storage, so they need no permission and are removed when you uninstall. Play them from the Downloads tab."><span class="pill">Inside the app</span></${Row}>`
+      : html`<${Row} title="Save to" hint=${downloadDir ? `Currently ${downloadDir}` : "Defaults to ~/Videos/Aperture"}>
       <span class="with-btn"><input value=${dir} onInput=${(e) => setDir(e.target.value)} onBlur=${() => dir !== d.dir && apply({ dir })} placeholder="~/Videos/Aperture" aria-label="Download folder" />
       <${Button} onClick=${() => downloadDir && bridge.sys.openPath(downloadDir).catch((e) => toast(e.message, { kind: "error" }))}>Open</${Button}></span>
-    </${Row}>
+    </${Row}>`}
     <${Row} title="Downloads at once" hint="The rest wait in the queue."><${Segmented} label="Concurrent downloads" value=${d.max} onChange=${(v) => apply({ max: v })} options=${[1, 2, 3, 4].map((n) => ({ value: n, label: String(n) }))} /></${Row}>
     </div>
     <p class="muted small">Only direct links download. HLS playlists (.m3u8) can be watched but not saved yet. Unfinished files resume where they stopped.</p>
@@ -245,6 +259,73 @@ function Downloads() {
 }
 import { live } from "../store.js";
 const useLiveSet = (dir) => live.set((s) => ({ ...s, downloadDir: dir }));
+
+// ---------- Account ----------
+
+function Account() {
+  const app = useApp();
+  const st = useLive().sync;
+  const a = app.settings.account;
+  const [mode, setMode] = useState("signin");
+  const [f, setF] = useState({ server: a.server, username: "", passphrase: "", code: "" });
+  const [working, setWorking] = useState(false);
+  const [err, setErr] = useState("");
+  const field = (k) => ({ value: f[k], onInput: (e) => setF({ ...f, [k]: e.target.value }) });
+
+  async function submit(e) {
+    e.preventDefault();
+    setErr("");
+    setWorking(true);
+    try {
+      await (mode === "signup" ? sync.register(f) : sync.signIn(f));
+      setF({ ...f, passphrase: "", code: "" });
+    } catch (x) {
+      setErr(x.message);
+    } finally {
+      setWorking(false);
+    }
+  }
+  async function syncNow() {
+    setErr("");
+    try {
+      await sync.syncNow();
+    } catch (x) {
+      setErr(x.message);
+    }
+  }
+
+  if (a.token) {
+    return html`<div>
+      <h2>Account</h2>
+      <div class="group">
+        <${Row} title=${`Signed in as ${a.user}`} hint=${a.lastSync ? `Last synced ${ago(a.lastSync)} · ${a.server.replace(/^https?:\/\//, "")}` : "Not synced yet"}>
+          <${Button} icon="refresh" disabled=${st.busy} onClick=${syncNow}>${st.busy ? "Syncing…" : "Sync now"}</${Button}>
+          <${Button} variant="danger" onClick=${() => sync.signOut()}>Sign out</${Button}>
+        </${Row}>
+        <${Row} title="Sync automatically" hint="Shortly after something changes, when you return to the app and when you close it.">
+          <${Switch} checked=${a.auto} label="Sync automatically" onChange=${(v) => set("account.auto", v)} />
+        </${Row}>
+      </div>
+      ${err || st.error ? html`<p class="error-text" role="alert">${err || st.error}</p>` : null}
+      <p class="muted small">Syncs your library, shelves, progress, watched titles, addons, playback and theme choices. Download folders, the player engine and display size stay on each device. Everything is encrypted on this device with your passphrase before it is uploaded, so the server can't read it. Forget the passphrase and the synced data can't be recovered.</p>
+    </div>`;
+  }
+
+  return html`<div>
+    <h2>Account</h2>
+    <p class="muted">Keep your progress on your own sync server and share it with the phone app. Set the server up once from the <code>server/</code> folder in the repo; it runs on Cloudflare and your PC doesn't need to be on.</p>
+    <div class="group"><${Row} title="I want to"><${Segmented} label="Account action" value=${mode} onChange=${setMode} options=${[{ value: "signin", label: "Sign in" }, { value: "signup", label: "Create account" }]} /></${Row}></div>
+    <form class="panel" onSubmit=${submit}>
+      <label class="field"><span class="field-label">Server</span><input ...${field("server")} placeholder="aperture-sync.yourname.workers.dev" aria-label="Sync server" autocomplete="url" spellcheck="false" /></label>
+      <label class="field"><span class="field-label">Username</span><input ...${field("username")} aria-label="Username" autocomplete="username" spellcheck="false" /></label>
+      <label class="field"><span class="field-label">Passphrase</span><input type="password" ...${field("passphrase")} aria-label="Passphrase" autocomplete=${mode === "signup" ? "new-password" : "current-password"} />
+        ${mode === "signup" ? html`<span class="field-hint">Use something long. It encrypts your data, and it can't be reset.</span>` : null}</label>
+      ${mode === "signup" ? html`<label class="field"><span class="field-label">Sign-up code</span><input ...${field("code")} aria-label="Sign-up code" autocomplete="off" spellcheck="false" /><span class="field-hint">The SIGNUP_CODE you set when deploying the server.</span></label>` : null}
+      <${Button} variant="primary" type="submit" disabled=${working || !f.server.trim() || !f.username.trim() || !f.passphrase || (mode === "signup" && !f.code)}>${working ? "Working…" : mode === "signup" ? "Create account" : "Sign in"}</${Button}>
+    </form>
+    ${err ? html`<p class="error-text" role="alert">${err}</p>` : null}
+  </div>`;
+}
 
 // ---------- Simkl ----------
 
@@ -292,7 +373,7 @@ function Simkl() {
     }
     setBusy(false);
   };
-  const openUrl = (u) => (bridge.isDesktop ? bridge.sys.openPath(u) : window.open(u, "_blank"));
+  const openUrl = (u) => bridge.sys.openUrl(u);
 
   return html`<div>
     <h2>Simkl</h2>
@@ -334,7 +415,13 @@ function TogetherSettings() {
     <div class="group">
     <${Row} title="Display name" hint="Shown to everyone in a room."><input value=${t.name} maxlength="32" placeholder="Guest" onInput=${(e) => set("together.name", e.target.value)} aria-label="Display name" /></${Row}>
     <${Row} title="Hosting port" hint="TCP port your room listens on. Friends need to reach it.">
-      <input type="number" min="1024" max="65535" value=${t.port} onInput=${(e) => set("together.port", Math.max(1024, Math.min(65535, +e.target.value || 8787)))} aria-label="Port" />
+      <input type="number" min="1024" max="65535" value=${t.port} aria-label="Port"
+        onChange=${(e) => {
+          // Clamp once the number is finished (blur, Enter or the arrows), not on every keystroke.
+          const port = Math.max(1024, Math.min(65535, Math.round(+e.target.value) || 8787));
+          e.target.value = port;
+          set("together.port", port);
+        }} />
     </${Row}>
     </div>
     <p class="muted small">Fedora's firewall blocks incoming connections by default. To let friends on your network in: <code>sudo firewall-cmd --add-port=${t.port}/tcp</code>. Add <code>--permanent</code> to keep it.</p>
@@ -344,14 +431,14 @@ function TogetherSettings() {
 function About() {
   return html`<div>
     <h2>About</h2>
-    <p>Aperture 0.1.0 is a native Linux client for Stremio-compatible addons. It talks the open addon protocol and is not affiliated with Stremio or Nuvio.</p>
-    <p class="muted">Desktop shell: Tauri + WebKitGTK. Core (downloads, rooms, networking): Rust. Interface: Preact.</p>
-    <p class="muted">${bridge.isDesktop ? "Running in the desktop app." : "Running in a browser preview: downloads are simulated and room hosting is unavailable."}</p>
+    <p>Aperture 0.1.0 is a native client for Stremio-compatible addons, for Linux desktops and Android. It talks the open addon protocol and is not affiliated with Stremio or Nuvio.</p>
+    <p class="muted">${bridge.isAndroid ? "Android shell: Tauri + the system WebView." : "Desktop shell: Tauri + WebKitGTK."} Core (downloads, rooms, networking): Rust. Interface: Preact.</p>
+    <p class="muted">${bridge.isDesktop ? (bridge.isAndroid ? "Running in the Android app." : "Running in the desktop app.") : "Running in a browser preview: downloads are simulated and room hosting is unavailable."}</p>
   </div>`;
 }
 
 export function Settings({ tab }) {
-  const Body = { appearance: Appearance, addons: Addons, playback: Playback, downloads: Downloads, simkl: Simkl, together: TogetherSettings, about: About }[tab] || Appearance;
+  const Body = { appearance: Appearance, account: Account, addons: Addons, playback: Playback, downloads: Downloads, simkl: Simkl, together: TogetherSettings, about: About }[tab] || Appearance;
   return html`<div class="page settings">
     <div class="page-head"><h1>Settings</h1></div>
     <div class="settings-layout">

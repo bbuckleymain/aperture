@@ -28,12 +28,25 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, Semaphore};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
 
 const MAX_PEERS: usize = 16;
 const MAX_MESSAGE: usize = 64 * 1024;
+/// Messages waiting for one peer. A peer this far behind isn't reading; drop
+/// what it can't take rather than let its queue grow without bound.
+const QUEUE: usize = 256;
+const MAX_CONNECTIONS: usize = 1024;
+/// Time to finish the WebSocket handshake, and then to join a room.
+#[cfg(not(test))]
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(not(test))]
+const JOIN_TIMEOUT: Duration = Duration::from_secs(30);
+#[cfg(test)]
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_millis(300);
+#[cfg(test)]
+const JOIN_TIMEOUT: Duration = Duration::from_millis(500);
 
 #[derive(Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
@@ -70,7 +83,7 @@ fn one() -> f64 {
 
 struct Peer {
     name: String,
-    tx: mpsc::UnboundedSender<String>,
+    tx: mpsc::Sender<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -95,7 +108,7 @@ impl Room {
         let text = msg.to_string();
         for (id, peer) in &self.peers {
             if Some(*id) != except {
-                let _ = peer.tx.send(text.clone());
+                let _ = peer.tx.try_send(text.clone());
             }
         }
     }
@@ -132,15 +145,25 @@ pub async fn start(addr: SocketAddr) -> std::io::Result<RelayHandle> {
     let hub = Arc::new(Hub::default());
     let (stop_tx, stop_rx) = watch::channel(false);
     let mut accept_stop = stop_rx.clone();
+    let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     tokio::spawn(async move {
         loop {
             tokio::select! {
                 _ = accept_stop.changed() => break,
-                res = listener.accept() => {
-                    if let Ok((stream, _)) = res {
-                        tokio::spawn(handle(stream, hub.clone(), stop_rx.clone()));
+                res = listener.accept() => match res {
+                    Ok((stream, _)) => {
+                        // Over the limit the socket is simply closed.
+                        if let Ok(slot) = slots.clone().try_acquire_owned() {
+                            let (hub, stop) = (hub.clone(), stop_rx.clone());
+                            tokio::spawn(async move {
+                                handle(stream, hub, stop).await;
+                                drop(slot);
+                            });
+                        }
                     }
-                }
+                    // Out of file descriptors and the like: don't spin.
+                    Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+                },
             }
         }
     });
@@ -163,13 +186,14 @@ async fn handle(stream: TcpStream, hub: Arc<Hub>, mut stop: watch::Receiver<bool
         max_frame_size: Some(MAX_MESSAGE),
         ..Default::default()
     };
-    let ws = match tokio_tungstenite::accept_async_with_config(stream, Some(config)).await {
-        Ok(ws) => ws,
-        Err(_) => return,
+    let accept = tokio_tungstenite::accept_async_with_config(stream, Some(config));
+    let ws = match tokio::time::timeout(HANDSHAKE_TIMEOUT, accept).await {
+        Ok(Ok(ws)) => ws,
+        _ => return,
     };
     let (mut sink, mut source) = ws.split();
-    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-    let writer = tokio::spawn(async move {
+    let (tx, mut rx) = mpsc::channel::<String>(QUEUE);
+    let mut writer = tokio::spawn(async move {
         while let Some(text) = rx.recv().await {
             if sink.send(Message::Text(text)).await.is_err() {
                 break;
@@ -180,10 +204,12 @@ async fn handle(stream: TcpStream, hub: Arc<Hub>, mut stop: watch::Receiver<bool
 
     let id = hub.next_id.fetch_add(1, Ordering::SeqCst) + 1;
     let mut room_code: Option<String> = None;
+    let join_by = tokio::time::Instant::now() + JOIN_TIMEOUT;
 
     loop {
         tokio::select! {
             _ = stop.changed() => break,
+            _ = tokio::time::sleep_until(join_by), if room_code.is_none() => break,
             msg = source.next() => {
                 let msg = match msg {
                     Some(Ok(m)) => m,
@@ -206,15 +232,21 @@ async fn handle(stream: TcpStream, hub: Arc<Hub>, mut stop: watch::Receiver<bool
         leave(&hub, &code, id);
     }
     drop(tx);
-    // Give the writer a moment to flush a final error message.
-    let _ = tokio::time::timeout(Duration::from_secs(2), writer).await;
+    // Give the writer a moment to flush a final error message. A peer that
+    // isn't reading would otherwise keep the writer and its socket forever.
+    if tokio::time::timeout(Duration::from_secs(2), &mut writer)
+        .await
+        .is_err()
+    {
+        writer.abort();
+    }
 }
 
-fn send(tx: &mpsc::UnboundedSender<String>, v: Value) {
-    let _ = tx.send(v.to_string());
+fn send(tx: &mpsc::Sender<String>, v: Value) {
+    let _ = tx.try_send(v.to_string());
 }
 
-fn error(tx: &mpsc::UnboundedSender<String>, message: &str) {
+fn error(tx: &mpsc::Sender<String>, message: &str) {
     send(tx, json!({ "t": "error", "message": message }));
 }
 
@@ -222,7 +254,7 @@ fn error(tx: &mpsc::UnboundedSender<String>, message: &str) {
 fn on_text(
     hub: &Hub,
     id: u64,
-    tx: &mpsc::UnboundedSender<String>,
+    tx: &mpsc::Sender<String>,
     room_code: &mut Option<String>,
     text: &str,
 ) -> bool {
@@ -401,4 +433,47 @@ fn leave(hub: &Hub, code: &str, id: u64) {
     }
     let host = room.host;
     room.broadcast(&json!({ "t": "peer_leave", "id": id, "host": host }), None);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncReadExt;
+
+    async fn closed_within(stream: &mut TcpStream, limit: Duration) -> bool {
+        let mut buf = [0u8; 1024];
+        let end = Instant::now() + limit;
+        while Instant::now() < end {
+            match tokio::time::timeout(Duration::from_millis(100), stream.read(&mut buf)).await {
+                Ok(Ok(0)) | Ok(Err(_)) => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    #[tokio::test]
+    async fn silent_and_idle_connections_are_dropped() {
+        let h = start("127.0.0.1:0".parse().unwrap()).await.unwrap();
+
+        // Never sends the HTTP upgrade.
+        let mut raw = TcpStream::connect(h.addr).await.unwrap();
+        assert!(closed_within(&mut raw, Duration::from_secs(3)).await);
+
+        // Upgrades, then never joins a room.
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{}", h.addr))
+            .await
+            .unwrap();
+        let closed = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                match ws.next().await {
+                    None | Some(Err(_)) | Some(Ok(Message::Close(_))) => break,
+                    _ => {}
+                }
+            }
+        })
+        .await;
+        assert!(closed.is_ok(), "idle socket was kept open");
+        h.stop();
+    }
 }

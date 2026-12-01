@@ -23,7 +23,7 @@ function Row({ d }) {
   const m = d.meta || {};
   const play = () => {
     const url = bridge.sys.assetUrl(d.path);
-    if (!url) return toast("Offline playback needs the desktop app", { kind: "error" });
+    if (!url) return toast("Offline playback needs the app", { kind: "error" });
     playSession({
       type: m.type || "movie", id: m.id || d.id, videoId: m.videoId || m.id || d.id, name: m.name || d.title,
       poster: m.poster, season: m.season ?? null, episode: m.episode ?? null,
@@ -39,7 +39,7 @@ function Row({ d }) {
       ${d.status !== "done" ? html`<div class="bar" role="progressbar" aria-label=${"Progress for " + d.title} aria-valuemin="0" aria-valuemax="100" aria-valuenow=${Math.round(pct)}><span style=${{ width: pct + "%" }}></span></div>` : null}
     </div>
     <div class="dl-actions">
-      ${d.status === "done" ? html`<${IconButton} icon="play" label="Play offline" onClick=${play} /><${IconButton} icon="folder" label="Show in folder" onClick=${() => bridge.sys.openPath(d.path.replace(/\/[^/]*$/, "")).catch((e) => toast(e.message, { kind: "error" }))} />` : null}
+      ${d.status === "done" ? html`<${IconButton} icon="play" label="Play offline" onClick=${play} />${bridge.isAndroid ? null : html`<${IconButton} icon="folder" label="Show in folder" onClick=${() => bridge.sys.openPath(d.path.replace(/\/[^/]*$/, "")).catch((e) => toast(e.message, { kind: "error" }))} />`}` : null}
       ${d.status === "downloading" || d.status === "queued" ? html`<${IconButton} icon="pause" label="Pause" onClick=${() => act("pause")} />` : null}
       ${d.status === "paused" ? html`<${IconButton} icon="play" label="Resume" onClick=${() => act("resume")} />` : null}
       ${d.status === "failed" || d.status === "canceled" ? html`<${IconButton} icon="refresh" label="Retry" onClick=${() => act("resume")} />` : null}
@@ -64,7 +64,7 @@ export function Downloads() {
       <span class="grow"></span>
       ${finished ? html`<${Button} onClick=${() => bridge.downloads.clearFinished()}>Clear finished</${Button}>` : null}
     </div>
-    ${downloadDir ? html`<p class="folder-line"><${Icon} name="folder" size=${15} /> <code>${downloadDir}</code> <button class="link-btn" onClick=${() => bridge.sys.openPath(downloadDir).catch((e) => toast(e.message, { kind: "error" }))}>Open</button></p>` : null}
+    ${downloadDir ? html`<p class="folder-line"><${Icon} name="folder" size=${15} /> <code>${bridge.isAndroid ? "Inside the app" : downloadDir}</code> ${bridge.isAndroid ? null : html`<button class="link-btn" onClick=${() => bridge.sys.openPath(downloadDir).catch((e) => toast(e.message, { kind: "error" }))}>Open</button>`}</p>` : null}
     ${downloads.length === 0
       ? html`<${Empty} icon="download" title="No downloads yet"><p>Open any title, pick a stream and press the download button beside it. Files keep downloading while you browse, and resume if the app closes.</p></${Empty}>`
       : html`<ul class="dl-list">${sorted.map((d) => html`<${Row} key=${d.id} d=${d} />`)}</ul>`}

@@ -2,7 +2,14 @@
 
 use std::net::{IpAddr, UdpSocket};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+
+/// Wait for a detached child in the background so it doesn't linger as a zombie.
+fn reap(mut child: Child) {
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+}
 
 /// Open a file or folder with the desktop's default handler.
 pub fn open_path(path: &Path) -> Result<(), String> {
@@ -14,7 +21,7 @@ pub fn open_path(path: &Path) -> Result<(), String> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map(|_| ())
+        .map(reap)
         .map_err(|e| format!("xdg-open failed: {e}"))
 }
 
@@ -40,7 +47,7 @@ pub fn launch_mpv(url: &str, title: &str, start_secs: f64) -> Result<(), String>
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map(|_| ())
+        .map(reap)
         .map_err(|e| format!("could not start mpv ({e}). Install it with: sudo dnf install mpv"))
 }
 

@@ -5,6 +5,10 @@
 .stage video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
 video::cue { font-size: var(--cue-size); background: rgb(0 0 0 / 0.72); color: #fff; font-family: var(--font); }
 .player.idle { cursor: none; }
+/* mpv inside the window: the desktop shell draws the video under this page, so the page goes clear. */
+html.video-inside, html.video-inside body, html.video-inside #app { background: transparent; }
+.player.inside, .player.inside .stage { background: transparent; }
+.player.inside.starting, .player.inside.starting .stage { background: #000; }
 .p-top, .p-bottom { position: absolute; left: 0; right: 0; z-index: 3; transition: opacity 200ms var(--ease-out); }
 .p-top { top: 0; display: flex; align-items: center; gap: 12px; padding: 16px 22px 56px; background: linear-gradient(to bottom, rgb(0 0 0 / 0.75), transparent); } /* taste-skill-ignore: neutral scrim over artwork */
 .p-bottom { bottom: 0; padding: 56px 22px 16px; background: linear-gradient(to top, rgb(0 0 0 / 0.82), transparent); } /* taste-skill-ignore: neutral scrim over artwork */
