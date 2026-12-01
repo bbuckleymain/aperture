@@ -7,6 +7,7 @@ import { QUALITY_OPTIONS } from "../pick.js";
 import { fetchManifest, normalizeUrl, clearAddonCache, CINEMETA, catalogsOf } from "../addons.js";
 import * as bridge from "../bridge.js";
 import * as simkl from "../simkl.js";
+import * as imp from "../importers.js";
 import * as sync from "../sync.js";
 import { href } from "../router.js";
 
@@ -17,6 +18,7 @@ const TABS = [
   ["playback", "Playback", "play"],
   ["downloads", "Downloads", "download"],
   ["simkl", "Simkl", "refresh"],
+  ["import", "Import", "link"],
   ["together", "Watch together", "users"],
   ["about", "About", "film"],
 ];
@@ -327,6 +329,125 @@ function Account() {
   </div>`;
 }
 
+// ---------- Import ----------
+
+const SOURCES = { stremio: "Stremio", nuvio: "Nuvio" };
+const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+
+function Import() {
+  const app = useApp();
+  const [source, setSource] = useState("stremio");
+  const [f, setF] = useState({ email: "", password: "" });
+  const [working, setWorking] = useState("");
+  const [err, setErr] = useState("");
+  const [plan, setPlan] = useState(null);
+  const [nv, setNv] = useState({ token: "", profiles: [], profile: 1 });
+  const [opts, setOpts] = useState({ history: true, library: true });
+  const [picked, setPicked] = useState(new Set());
+  const [result, setResult] = useState("");
+  const field = (k) => ({ value: f[k], onInput: (e) => { const v = e.target.value; setF((prev) => ({ ...prev, [k]: v })); } });
+  const name = SOURCES[source];
+
+  const show = (p) => {
+    setPlan(p);
+    setPicked(new Set(p.addons.filter((a) => !app.addons.some((x) => x.url === a.url)).map((a) => a.url)));
+  };
+  const reset = () => (setPlan(null), setNv({ token: "", profiles: [], profile: 1 }), setErr(""));
+
+  async function look(e) {
+    e.preventDefault();
+    setErr("");
+    setResult("");
+    setWorking(`Signing in to ${name}…`);
+    try {
+      if (source === "stremio") {
+        const key = await imp.stremioLogin(f.email.trim(), f.password);
+        setWorking("Reading your Stremio library…");
+        show(await imp.fetchStremio(key));
+      } else {
+        const token = await imp.nuvioLogin(f.email.trim(), f.password);
+        const profiles = await imp.nuvioProfiles(token);
+        const profile = profiles[0]?.index ?? 1;
+        setNv({ token, profiles, profile });
+        setWorking("Reading your Nuvio history…");
+        show(await imp.fillMissingNames(await imp.fetchNuvio(token, profile)));
+      }
+      setF((prev) => ({ ...prev, password: "" }));
+    } catch (x) {
+      setErr(x.message);
+    }
+    setWorking("");
+  }
+  async function switchProfile(profile) {
+    setNv({ ...nv, profile });
+    setWorking("Reading that profile…");
+    setErr("");
+    try {
+      show(await imp.fillMissingNames(await imp.fetchNuvio(nv.token, profile)));
+    } catch (x) {
+      setErr(x.message);
+    }
+    setWorking("");
+  }
+  function run() {
+    const n = imp.applyPlan(plan, { ...opts, addons: [...picked] });
+    const parts = [n.watched && plural(n.watched, "watched title"), n.progress && plural(n.progress, "unfinished title"), n.library && plural(n.library, "library title"), n.addons && plural(n.addons, "addon")].filter(Boolean);
+    setResult(parts.length ? `Imported ${parts.join(", ")} from ${name}.` : `Nothing new to import from ${name}. You already have all of it.`);
+    toast(`${name} import done`);
+    reset();
+  }
+  const toggleAddon = (url, on) => {
+    const next = new Set(picked);
+    on ? next.add(url) : next.delete(url);
+    setPicked(next);
+  };
+
+  const d = plan && imp.describePlan(plan);
+  return html`<div>
+    <h2>Import</h2>
+    <p class="muted">Bring your watch history, progress and library over from another app, plus your addons from Stremio. Nothing in Aperture is overwritten: the import only fills gaps, and nothing changes in your ${name} account.</p>
+    <div class="group"><${Row} title="Import from"><${Segmented} label="Import from" value=${source} onChange=${(v) => (setSource(v), reset(), setResult(""))} options=${Object.entries(SOURCES).map(([value, label]) => ({ value, label }))} /></${Row}></div>
+    ${!plan
+      ? html`<form class="panel import-form" onSubmit=${look}>
+          <label class="field"><span class="field-label">${name} email</span><input ...${field("email")} inputmode="email" aria-label=${`${name} email`} autocomplete="username" spellcheck="false" /></label>
+          <label class="field"><span class="field-label">Password</span><input ...${field("password")} type="password" aria-label=${`${name} password`} autocomplete="current-password" />
+            <span class="field-hint">Sent only to ${name}, used once for this import, and never saved.${source === "stremio" ? " Signed up with Google or Facebook? Set a password in your Stremio account settings first." : ""}</span></label>
+          <${Button} variant="primary" type="submit" disabled=${!!working || !f.email.trim() || !f.password}>${working || "Sign in and look"}</${Button}>
+        </form>`
+      : html`
+          ${nv.profiles.length > 1
+            ? html`<div class="group"><${Row} title="Nuvio profile"><select value=${nv.profile} disabled=${!!working} aria-label="Nuvio profile" onChange=${(e) => switchProfile(+e.target.value)}>${nv.profiles.map((p) => html`<option value=${p.index}>${p.name}</option>`)}</select></${Row}></div>`
+            : null}
+          <h3>What ${name} has</h3>
+          <div class="group">
+            <${Row} title="Watch history" hint=${`${plural(d.movies, "film")} and ${plural(d.episodes, "episode")} watched, ${d.inProgress} in progress`}>
+              <${Switch} checked=${opts.history} label="Import watch history" onChange=${(v) => setOpts({ ...opts, history: v })} />
+            </${Row}>
+            <${Row} title="Library" hint=${`${plural(d.library, "saved title")}, added to your Aperture library`}>
+              <${Switch} checked=${opts.library} label="Import library" onChange=${(v) => setOpts({ ...opts, library: v })} />
+            </${Row}>
+          </div>
+          ${plan.addons.length
+            ? html`<h3>Addons</h3>
+                <div class="group">
+                  ${plan.addons.map((a) => {
+                    const have = app.addons.some((x) => x.url === a.url);
+                    return html`<${Row} key=${a.url} title=${a.manifest.name || a.url} hint=${have ? "Already installed" : a.manifest.description || ""}>
+                      <${Switch} checked=${have || picked.has(a.url)} disabled=${have} label=${`Import ${a.manifest.name || "addon"}`} onChange=${(v) => toggleAddon(a.url, v)} />
+                    </${Row}>`;
+                  })}
+                </div>`
+            : null}
+          ${d.skipped ? html`<p class="muted small">${plural(d.skipped, "show")} had watched episodes that couldn't be matched to Cinemeta's episode list, so ${d.skipped === 1 ? "it was" : "they were"} left out.</p>` : null}
+          <div class="actions import-actions">
+            <${Button} variant="primary" icon="check" disabled=${!!working || (!opts.history && !opts.library && !picked.size)} onClick=${run}>${working || "Import"}</${Button}>
+            <${Button} onClick=${reset}>Cancel</${Button}>
+          </div>`}
+    ${result ? html`<p class="ok-text" role="status">${result}</p>` : null}
+    ${err ? html`<p class="error-text" role="alert">${err}</p>` : null}
+  </div>`;
+}
+
 // ---------- Simkl ----------
 
 function Simkl() {
@@ -438,7 +559,7 @@ function About() {
 }
 
 export function Settings({ tab }) {
-  const Body = { appearance: Appearance, account: Account, addons: Addons, playback: Playback, downloads: Downloads, simkl: Simkl, together: TogetherSettings, about: About }[tab] || Appearance;
+  const Body = { appearance: Appearance, account: Account, addons: Addons, playback: Playback, downloads: Downloads, simkl: Simkl, import: Import, together: TogetherSettings, about: About }[tab] || Appearance;
   return html`<div class="page settings">
     <div class="page-head"><h1>Settings</h1></div>
     <div class="settings-layout">

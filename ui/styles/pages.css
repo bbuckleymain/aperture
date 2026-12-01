@@ -163,6 +163,7 @@ h3 { font-size: var(--fs-section); }
 .settings-body { max-width: 780px; }
 .settings-body > div > h2 { margin: 28px 0 10px; } .settings-body > div > h2:first-child { margin-top: 0; }
 .settings-body h3 { margin: 26px 0 10px; font-weight: 600; }
+.import-actions { margin-top: 20px; } .import-form { margin-top: 12px; }
 .group { background: var(--surface); border-radius: var(--r-card); padding: 4px 20px; }
 .srow { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 14px 0; border-bottom: 1px solid var(--border); /* taste-skill-ignore: form row rule */ }
 .group .srow:last-child { border-bottom: 0; }
