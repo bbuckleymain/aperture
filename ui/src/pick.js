@@ -81,6 +81,12 @@ function score(d, ctx) {
   return { n, why };
 }
 
+/** A release is fine for this audio language unless it names only other languages. */
+function speaks(d, audioLang) {
+  if (!audioLang || audioLang === "original" || !d.audioLangs.length || d.multiAudio) return true;
+  return d.audioLangs.some((l) => sameLang(l, audioLang));
+}
+
 /**
  * Picks the best stream.
  * ctx: { quality: "auto"|"2160p"|…, preferSubs, audioLang, mpv, last }
@@ -94,18 +100,7 @@ export function pickStream(streams, ctx = {}) {
     list.map((x) => ({ ...x, ...score(x.d, ctx) })).sort((a, b) => b.n - a.n || (b.d.size || 0) - (a.d.size || 0));
   const result = (best, extra, pool) => ({ stream: best.s, d: best.d, reasons: [...extra, ...best.why], ranked: withScore(pool) });
 
-  // 1. A series sticks with the source of the last episode.
-  const last = ctx.last;
-  let quality = ctx.quality || "auto";
-  if (last) {
-    const sameGroup = last.group ? all.filter((x) => x.d.bingeGroup === last.group) : [];
-    if (sameGroup.length) return result(withScore(sameGroup)[0], ["same source as the last episode"], all);
-    const sameSource = all.filter((x) => x.d.quality === last.quality && (!last.addon || x.s.addonName === last.addon) && (!last.provider || x.d.provider === last.provider));
-    if (sameSource.length) return result(withScore(sameSource)[0], ["same provider and quality as the last episode"], all);
-    if (quality === "auto" && last.quality) quality = last.quality;
-  }
-
-  // 2. Choose the quality tier.
+  // The pool worth playing: no cams, and without mpv only what the built-in player decodes.
   let pool = all.filter((x) => !x.d.badSource);
   if (!pool.length) pool = all;
   if (!ctx.mpv) {
@@ -114,12 +109,27 @@ export function pickStream(streams, ctx = {}) {
     if (playable.length) pool = playable;
   }
   const tiers = [...new Set(pool.map((x) => qualityRank(x.d.quality)))].sort((a, b) => b - a);
-  let tier;
-  if (quality === "auto") tier = tiers[0];
-  else {
-    const want = qualityRank(quality);
-    tier = tiers.find((t) => t <= want) ?? tiers[tiers.length - 1]; // the best at or below, else the lowest above
+  /** The tier a quality setting lands on: the best at or below it, else the lowest above. */
+  const tierFor = (q) => (q === "auto" ? tiers[0] : (tiers.find((t) => t <= qualityRank(q)) ?? tiers[tiers.length - 1]));
+
+  // 1. A series sticks with the source of the last episode, as long as that doesn't cost the
+  //    viewer what they asked for: never a release in another audio language, and never below
+  //    the tier their quality setting picks for this episode. (Without these, one odd pick, say
+  //    an Italian 720p or the only 480p of an episode, was remembered and repeated for the series.)
+  const last = ctx.last;
+  let quality = ctx.quality || "auto";
+  if (last) {
+    const floor = quality === "auto" ? -1 : tierFor(quality);
+    const fits = (x) => !x.d.badSource && qualityRank(x.d.quality) >= floor && speaks(x.d, ctx.audioLang);
+    const sameGroup = last.group ? all.filter((x) => x.d.bingeGroup === last.group && fits(x)) : [];
+    if (sameGroup.length) return result(withScore(sameGroup)[0], ["same source as the last episode"], all);
+    const sameSource = all.filter((x) => x.d.quality === last.quality && (!last.addon || x.s.addonName === last.addon) && (!last.provider || x.d.provider === last.provider) && fits(x));
+    if (sameSource.length) return result(withScore(sameSource)[0], ["same provider and quality as the last episode"], all);
+    if (quality === "auto" && last.quality) quality = last.quality;
   }
+
+  // 2. Choose the quality tier.
+  const tier = tierFor(quality);
   const inTier = pool.filter((x) => qualityRank(x.d.quality) === tier);
   const ranked = withScore(inTier);
   const best = ranked[0];

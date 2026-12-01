@@ -109,6 +109,49 @@ test("without a matching release group it falls back to the same provider and qu
   expect(q.d.quality).toBe("1080p"); // keeps the last episode's quality even though 4K exists
 });
 
+// South Park S07E06 as AIOStreams listed it, with an Italian 720p release remembered from an earlier episode.
+const sp = (q: string, gb: number, file: string, prov: string, langs: string, group: string) => mk(q, gb, file, { prov, langs, group: `aio|${q}|${group}` });
+const southPark = [
+  sp("2160p", 2.3, "South.Park.S07E06.WEBDL.2160p.mkv", "StremThru Torz", "English", "WEB"),
+  sp("1080p", 3.4, "South.Park.S07E06.1080p.TrueHD.5.1.AVC.REMUX-FraMeSToR.mkv", "Meteor", "English", "FraMeSToR"),
+  sp("1080p", 1.1, "South.Park.S07E06.MULTi.1080p.BluRay.x264.mkv", "Meteor", "English, French", "MULTi"),
+  sp("1080p", 1.1, "South.Park.S07E06.MULTi.1080p.BluRay.x264-GLaDOS.mkv", "StremThru Torz", "English, French", "GLaDOS"),
+  sp("720p", 0.49, "South.Park.S07E06.720p.BluRay.X264-REWARD.mkv", "StremThru Torz", "English", "REWARD"),
+  sp("720p", 0.42, "South.Park.S07E06.Mini.nemici.del.crimine.ITA.AC3.720p.BDMux.x264-G4ME.mkv", "Meteor", "Italian", "G4ME"),
+  sp("720p", 0.15, "South.Park.S07E06.720p.h265.hdr.8bit.mkv", "StremThru Torz", "English", "H265"),
+  sp("480p", 0.036, "South.Park.s07e06.480p.UNCENSORED.x264.NIT158.mkv", "StremThru Torz", "", "NIT158"),
+  sp("360p", 0.029, "South.Park.S07E06.R.mkv", "StremThru Torz", "English", "R"),
+];
+const viewer = { quality: "1080p", audioLang: "eng", preferSubs: true, mpv: true };
+
+test("a remembered source in another language is not reused", () => {
+  const r = P.pickStream(southPark, { ...viewer, last: { group: "aio|720p|G4ME", addon: "Duck Streams", provider: "Meteor", quality: "720p" } })!;
+  expect(r.d.quality).toBe("1080p");
+  expect(r.stream.url).not.toContain("G4ME");
+  expect(r.reasons).not.toContain("same source as the last episode");
+});
+
+test("a remembered source below the quality setting is not reused", () => {
+  // One episode only had 480p; the next one has 1080p again.
+  const r = P.pickStream(southPark, { ...viewer, last: { group: "aio|480p|NIT158", addon: "Duck Streams", provider: "StremThru Torz", quality: "480p" } })!;
+  expect(r.d.quality).toBe("1080p");
+  // Same provider and quality fallback obeys the floor too.
+  const q = P.pickStream(southPark, { ...viewer, last: { group: "gone", addon: "Duck Streams", provider: "StremThru Torz", quality: "720p" } })!;
+  expect(q.d.quality).toBe("1080p");
+});
+
+test("a remembered source that fits is still reused", () => {
+  const r = P.pickStream(southPark, { ...viewer, last: { group: "aio|1080p|GLaDOS", addon: "Duck Streams", provider: "StremThru Torz", quality: "1080p" } })!;
+  expect(r.stream.url).toContain("GLaDOS");
+  expect(r.reasons[0]).toBe("same source as the last episode");
+  // With no language preference, the Italian release may be reused.
+  const any = P.pickStream(southPark, { ...viewer, quality: "720p", audioLang: "original", last: { group: "aio|720p|G4ME", addon: "Duck Streams", provider: "Meteor", quality: "720p" } })!;
+  expect(any.stream.url).toContain("G4ME");
+  // Higher than the setting is fine: the viewer chose it.
+  const up = P.pickStream(southPark, { ...viewer, last: { group: "aio|2160p|WEB", addon: "Duck Streams", provider: "StremThru Torz", quality: "2160p" } })!;
+  expect(up.d.quality).toBe("2160p");
+});
+
 test("returns null when there is nothing playable", () => {
   expect(P.pickStream([{ infoHash: "x" }], {})).toBeNull();
   expect(P.pickStream([], {})).toBeNull();
