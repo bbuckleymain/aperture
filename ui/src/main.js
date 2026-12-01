@@ -28,6 +28,7 @@ import { flushState } from "./store.js";
 
 // Dev only: handy in the browser console and for end-to-end checks.
 import * as skipMod from "./skip.js";
+import { UpdateDialog, startUpdater } from "./update.js";
 if (!bridge.isDesktop) window.__aperture = { together, live, A, simkl, session, getApp, mutate, skip: skipMod };
 
 together.setToast((m) => toast(m, { kind: "error" }));
@@ -273,12 +274,14 @@ function App() {
     <${Dock} />
     <${ShelfMenu} />
     <${Toasts} />
+    <${UpdateDialog} />
   </div>`;
 }
 
 async function boot() {
   render(html`<${App} />`, document.getElementById("app"));
   await loadApp();
+  startUpdater();
   const s = getApp().settings;
   applyTheme(s.appearance);
   document.documentElement.classList.toggle("desktop", bridge.isDesktop && !bridge.isAndroid);

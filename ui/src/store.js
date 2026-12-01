@@ -39,6 +39,7 @@ export const live = createStore({
   playing: null,
   room: null,
   roomInvite: null,
+  update: { status: "idle", info: null, prompt: false, done: 0, total: 0, error: "" }, // see update.js
   mpv: false,
   mpvInside: false, // mpv can draw inside the window (desktop, libmpv installed)
   external: false, // Android: some installed app can play a video link
@@ -74,6 +75,7 @@ export const DEFAULTS = {
     downloads: { dir: "", max: 2 },
     simkl: { clientId: "", token: "", user: "", autoScrobble: true, autoSync: true, lastSync: 0, pending: [] },
     together: { name: "", port: 8787, server: "" },
+    update: { auto: true, skip: "", lastCheck: 0 }, // per device: never synced
     // Sync account. Stays on this device: token and key are never part of what is uploaded.
     account: { server: "", user: "", token: "", key: "", auto: true, rev: 0, base: null, lastSync: 0 },
   },

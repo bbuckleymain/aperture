@@ -260,6 +260,44 @@ window.__apertureKeyboard = (px) => {
 };
 if (native) document.addEventListener("focusin", () => keyboard && setTimeout(() => revealFocused(keyboard), 50));
 
+// ---------- updates ----------
+
+/**
+ * Self-update. The download, its signature check and the install happen in Rust (the desktop
+ * shells) or hand over to Android's installer; this is only the plumbing. `?update` fakes an
+ * available update in a browser preview so the prompt can be checked.
+ */
+export const update = {
+  supported: isDesktop || params.has("update"),
+  version: async () => (isDesktop ? invoke("app_version") : "0.0.0-preview"),
+  async check() {
+    if (isDesktop) return invoke("update_check", { androidBuild: native ? native.versionCode() : null });
+    return { version: "9.9.9", tag: "v9.9.9", notes: "## New\n- **Skip intro** and credits buttons\n- Updates that ask first\n\n## Fixed\n- Taps on the player no longer pause", name: "x", url: "", sigUrl: "", size: 40_000_000, page: "https://github.com/bbuckleymain/aperture/releases" };
+  },
+  /** Resolves "restarting", "installed" (restart to use it), "android" (system installer opened) or {error}. */
+  async install(info) {
+    if (!isDesktop) {
+      for (let i = 1; i <= 10; i++) {
+        await new Promise((r) => setTimeout(r, 150));
+        window.__apertureUpdateProgress?.({ done: i * 4_000_000, total: 40_000_000 });
+      }
+      return "installed";
+    }
+    const r = await invoke("update_install", { info });
+    if (native && r !== "restarting" && r !== "installed") {
+      const e = native.installApk(r);
+      return e ? { error: e } : "android";
+    }
+    return r;
+  },
+  restart: () => (isDesktop ? invoke("update_restart") : Promise.resolve()),
+  async onProgress(cb) {
+    if (isDesktop) return T.event.listen("update-progress", (e) => cb(e.payload));
+    window.__apertureUpdateProgress = cb;
+    return () => (window.__apertureUpdateProgress = null);
+  },
+};
+
 // ---------- another app's player (Android) ----------
 
 let externalCb = null;

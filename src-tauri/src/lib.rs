@@ -7,6 +7,7 @@ use aperture_core::downloads::{AddRequest, Item, Manager};
 use aperture_core::http::{self, HttpRequest, HttpResponse};
 use aperture_core::mpv::{self, MpvHandle, PlayOptions};
 use aperture_core::relay::{self, RelayHandle};
+use aperture_core::update::{self, Target, UpdateInfo};
 use aperture_core::{store, sys};
 use serde::Serialize;
 use std::net::SocketAddr;
@@ -197,6 +198,184 @@ fn mpv_target_ok(url: &str) -> bool {
 fn is_drive_path(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')
+}
+
+// ---------- updates ----------
+// The check, the signed download and the hand-over to the platform's installer live in
+// `aperture_core::update`; this is only the part that needs to know how Aperture was installed.
+
+#[tauri::command]
+fn app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+/// The path this process was started from. Captured early: once an update replaces the file,
+/// the OS can report the old one as "(deleted)".
+fn launch_exe() -> &'static PathBuf {
+    static EXE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    EXE.get_or_init(|| {
+        let p = std::env::current_exe().unwrap_or_default();
+        PathBuf::from(p.to_string_lossy().trim_end_matches(" (deleted)").to_string())
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn on_path(program: &str) -> bool {
+    std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()))
+        .unwrap_or(false)
+}
+
+/// How this install can be updated by itself, or `None` when it has to be done by hand (a
+/// package someone else manages, a folder that isn't writable, a developer build…).
+fn update_target() -> Option<Target> {
+    #[cfg(target_os = "android")]
+    {
+        Some(Target::Android)
+    }
+    #[cfg(windows)]
+    {
+        Some(Target::Windows)
+    }
+    #[cfg(all(target_os = "linux", not(target_os = "android")))]
+    {
+        let exe = launch_exe();
+        if exe.starts_with("/usr/") {
+            // Installed from the RPM: updating it needs root, which a graphical prompt (polkit) asks for.
+            return (on_path("pkexec") && on_path("dnf")).then_some(Target::LinuxRpm);
+        }
+        // A rootless install runs a launcher that points at private libraries; the prebuilt
+        // binary isn't built for that.
+        let rootless = exe.components().any(|c| c.as_os_str() == "share") && exe.to_string_lossy().contains("/aperture/bin/");
+        let writable = exe
+            .parent()
+            .and_then(|d| std::fs::metadata(d).ok())
+            .map(|m| !m.permissions().readonly())
+            .unwrap_or(false);
+        (!rootless && writable && exe.is_file() && !exe.to_string_lossy().contains("/target/")).then_some(Target::LinuxBinary)
+    }
+    #[cfg(not(any(target_os = "android", windows, target_os = "linux")))]
+    {
+        None
+    }
+}
+
+/// Is there a newer, signed release for this install? `android_build` is the app's versionCode.
+#[tauri::command]
+async fn update_check(android_build: Option<u64>) -> Result<Option<UpdateInfo>, String> {
+    let Some(target) = update_target() else {
+        return Ok(None);
+    };
+    let current = update::parse_version(env!("CARGO_PKG_VERSION")).ok_or("bad app version")?;
+    update::check(target, current, android_build.unwrap_or(0)).await
+}
+
+#[derive(Serialize, Clone)]
+struct UpdateProgress {
+    done: u64,
+    total: u64,
+}
+
+/// Download and verify the update, then start installing it. Returns what the UI should do next:
+/// "restarting" (Windows: the installer takes over and reopens Aperture), "installed" (restart
+/// to use it), or on Android the path of the verified APK for the system installer.
+#[tauri::command]
+async fn update_install(app: tauri::AppHandle, info: UpdateInfo) -> Result<String, String> {
+    let target = update_target().ok_or("this install can't update itself")?;
+    if !update::is_for(target, &info.name) {
+        return Err("that update isn't for this install".into());
+    }
+    let dir = app
+        .path()
+        .cache_dir()
+        .map_err(|e| e.to_string())?
+        .join("updates");
+    let emitter = app.clone();
+    let mut last = std::time::Instant::now() - std::time::Duration::from_secs(1);
+    let file = update::download_verified(&info, &dir, move |done, total| {
+        if last.elapsed() >= std::time::Duration::from_millis(120) || done == total {
+            last = std::time::Instant::now();
+            let _ = emitter.emit("update-progress", UpdateProgress { done, total });
+        }
+    })
+    .await?;
+    install_verified(&app, target, &file)
+}
+
+fn install_verified(app: &tauri::AppHandle, target: Target, file: &Path) -> Result<String, String> {
+    match target {
+        Target::Android => Ok(file.to_string_lossy().into_owned()),
+        Target::Windows => {
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                // Passive installer with a relaunch, started a moment after we have quit so it
+                // can replace our files.
+                let mut cmd = std::process::Command::new("cmd");
+                cmd.raw_arg(format!(
+                    "/C ping -n 3 127.0.0.1 >nul & \"{}\" /P /R /UPDATE",
+                    file.display()
+                ));
+                cmd.creation_flags(sys::CREATE_NO_WINDOW | 0x0000_0200);
+                cmd.spawn().map_err(|e| format!("couldn't start the installer ({e})"))?;
+                let app = app.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(400));
+                    app.exit(0);
+                });
+                Ok("restarting".into())
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = (app, file);
+                Err("not a Windows install".into())
+            }
+        }
+        Target::LinuxRpm => {
+            #[cfg(target_os = "linux")]
+            {
+                let status = std::process::Command::new("pkexec")
+                    .args(["dnf", "install", "-y"])
+                    .arg(file)
+                    .status()
+                    .map_err(|e| format!("couldn't ask for permission ({e})"))?;
+                match status.code() {
+                    Some(0) => Ok("installed".into()),
+                    Some(126) | Some(127) => Err("the update wasn't allowed (administrator permission was refused)".into()),
+                    _ => Err("dnf couldn't install the update".into()),
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = file;
+                Err("not a Linux install".into())
+            }
+        }
+        Target::LinuxBinary => {
+            #[cfg(unix)]
+            {
+                update::replace_executable(file, launch_exe())?;
+                Ok("installed".into())
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = file;
+                Err("not a Linux install".into())
+            }
+        }
+    }
+}
+
+/// Open the new version and quit this one (after an update that replaced our files).
+#[tauri::command]
+fn update_restart(app: tauri::AppHandle) -> Result<(), String> {
+    let exe = launch_exe();
+    std::process::Command::new(exe)
+        .args(std::env::args().skip(1))
+        .spawn()
+        .map_err(|e| format!("couldn't start the new version ({e})"))?;
+    app.exit(0);
+    Ok(())
 }
 
 #[tauri::command]
@@ -532,6 +711,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             http_fetch,
+            app_version,
+            update_check,
+            update_install,
+            update_restart,
             state_load,
             state_save,
             downloads_list,

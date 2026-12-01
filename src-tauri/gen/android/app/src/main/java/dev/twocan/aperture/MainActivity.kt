@@ -6,7 +6,9 @@ import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
@@ -306,6 +308,48 @@ class MainActivity : TauriActivity() {
         } catch (e: ActivityNotFoundException) {
           toJs("window.__apertureExternalResult && window.__apertureExternalResult({token:$token,pos:-1,dur:-1,error:true})")
         }
+      }
+      return ""
+    }
+
+    /** The installed build number: release tags end in `-android.<this>`. */
+    @JavascriptInterface
+    fun versionCode(): Int = try {
+      val info = packageManager.getPackageInfo(packageName, 0)
+      if (Build.VERSION.SDK_INT >= 28) info.longVersionCode.toInt() else @Suppress("DEPRECATION") info.versionCode
+    } catch (e: Exception) {
+      0
+    }
+
+    /**
+     * Hand an update to Android's installer. The file has already been checked against the
+     * maintainer's signature by Aperture; Android checks the APK's own signature again and asks the
+     * user to confirm. Returns "" when the installer opened, "permission" when the user first has
+     * to allow installs from Aperture (the settings page is opened for them), or a message.
+     */
+    @JavascriptInterface
+    fun installApk(path: String): String {
+      val f = File(path)
+      // Only a file Aperture put in its own cache folder.
+      if (!f.isFile || !f.canonicalPath.startsWith(cacheDir.canonicalPath + File.separator)) {
+        return "That isn't an update Aperture downloaded."
+      }
+      if (!packageManager.canRequestPackageInstalls()) {
+        runOnUiThread {
+          try {
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+          } catch (_: ActivityNotFoundException) {}
+        }
+        return "permission"
+      }
+      val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", f)
+      val intent = Intent(Intent.ACTION_VIEW)
+        .setDataAndType(uri, "application/vnd.android.package-archive")
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      runOnUiThread {
+        try {
+          startActivity(intent)
+        } catch (_: ActivityNotFoundException) {}
       }
       return ""
     }

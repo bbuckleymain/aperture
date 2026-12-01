@@ -9,3 +9,4 @@ pub mod mpv;
 pub mod relay;
 pub mod store;
 pub mod sys;
+pub mod update;

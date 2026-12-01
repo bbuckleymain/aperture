@@ -59,3 +59,6 @@ gh release create "$tag" "$apk" --prerelease --target "$(git rev-parse HEAD)" \
 Install: download the APK on your phone and open it (allow installs from your browser when Android asks). Builds install over each other.
 arm64 phones and x86_64 emulators. Signed with a development key."
 echo "Released $tag"
+
+# The app's updater only installs files the maintainer's key has signed.
+scripts/sign-release.sh "$tag"

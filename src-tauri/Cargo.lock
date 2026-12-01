@@ -69,6 +69,7 @@ dependencies = [
  "futures-util",
  "log",
  "reqwest 0.12.28",
+ "ring",
  "serde",
  "serde_json",
  "tokio",

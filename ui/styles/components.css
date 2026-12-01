@@ -216,3 +216,17 @@ code { font-family: ui-monospace, "JetBrains Mono", monospace; font-size: 0.9em;
 .error-text { color: var(--negative); } .ok-text { color: var(--accent); }
 .grow { flex: 1; }
 .hint { color: var(--muted); margin: 0 0 16px; max-width: 70ch; }
+
+/* ---------- modal: the update prompt ---------- */
+.modal-scrim { position: fixed; inset: 0; z-index: 90; background: rgb(0 0 0 / 0.6); animation: modal-scrim-in 200ms var(--ease-out) both; } /* taste-skill-ignore: neutral scrim behind a dialog */
+.modal { position: fixed; z-index: 91; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); overflow-y: auto; padding: 24px; display: grid; gap: 12px; background: var(--surface); border-radius: var(--r-card); animation: modal-in 220ms var(--ease-out) both; }
+.modal:focus { outline: none; }
+.modal h2 { margin: 0; }
+.modal p { margin: 0; }
+.modal-notes { max-height: 200px; overflow-y: auto; padding: 12px 14px; border-radius: 12px; background: var(--ground); color: var(--muted); white-space: pre-wrap; font-size: var(--fs-small); }
+.modal-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 6px; }
+.upd-progress { height: 6px; border-radius: 3px; background: var(--ground); overflow: hidden; }
+.upd-progress > div { height: 100%; background: var(--text); transition: width 120ms linear; }
+@keyframes modal-scrim-in { from { opacity: 0; } }
+@keyframes modal-in { from { opacity: 0; transform: translate(-50%, calc(-50% + 8px)); } to { opacity: 1; transform: translate(-50%, -50%); } }
+@media (prefers-reduced-motion: reduce) { .modal, .modal-scrim { animation: none; } .upd-progress > div { transition: none; } }

@@ -48,6 +48,12 @@ The Windows build is made and tested by `.github/workflows/windows.yml` on a rea
 
 If playback freezes now and then, `mpv.log` in Aperture's data folder (`%APPDATA%\dev.twocan.aperture` on Windows, `~/.local/share/dev.twocan.aperture` on Linux) records stalls and reconnects.
 
+## Updates
+
+Aperture checks GitHub for a newer release when it starts and every few hours (Settings → About: switch it off or press **Check for updates**). It never installs anything without asking: a prompt shows what's new, and **Install update** downloads it, checks its signature, installs it and restarts. **Later** and **Skip this version** are there too. Windows and the Linux binary under `~/.local` update themselves; an RPM install updates through `pkexec dnf` (Linux asks for your password); on Android the system installer asks you to confirm.
+
+Every installer is signed with the maintainer's Ed25519 key, and the app refuses anything that doesn't verify against the public key built into it (`PUBLIC_KEY_HEX` in `crates/core/src/update.rs`). The signature covers the release tag, the file name and the file's SHA-256, so a file can't be swapped for another or for an older build. The only network call is to the GitHub API and this repository's release downloads. Releases are signed by `scripts/sign-release.sh <tag>` (the private key stays on the maintainer's machine); `cargo run -p aperture-core --example verify-update` checks a file the way the app would.
+
 ## Android
 
 Grab the latest `Aperture-…-android.N.apk` from [Releases](https://github.com/bbuckleymain/aperture/releases), open it on your phone and allow the install. Each build installs over the last one. Streams the built-in player can't decode (HEVC, Atmos, most MKV) open in a player app such as mpv-android, VLC or MX Player, and Aperture picks up where you stopped for resume and Simkl.

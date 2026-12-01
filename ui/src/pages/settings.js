@@ -8,6 +8,7 @@ import { fetchManifest, normalizeUrl, clearAddonCache, CINEMETA, catalogsOf } fr
 import * as bridge from "../bridge.js";
 import * as simkl from "../simkl.js";
 import * as imp from "../importers.js";
+import { checkForUpdate, installUpdate, restartApp } from "../update.js";
 import * as sync from "../sync.js";
 import { href } from "../router.js";
 
@@ -577,9 +578,38 @@ function TogetherSettings() {
   </div>`;
 }
 
+function Updates() {
+  const app = useApp();
+  const { update: u } = useLive();
+  const [version, setVersion] = useState("");
+  useEffect(() => void bridge.update.version().then(setVersion).catch(() => {}), []);
+  if (!bridge.update.supported) return null;
+  const line = {
+    checking: "Checking…",
+    uptodate: "You're up to date.",
+    available: u.info ? `Aperture ${u.info.version} is available.` : "",
+    downloading: "Downloading the update…",
+    installing: "Installing…",
+    handoff: "Waiting for Android's installer.",
+    ready: "Installed. Restart to use it.",
+    error: u.error,
+  }[u.status] || (app.settings.update.lastCheck ? `Last checked ${ago(app.settings.update.lastCheck)}.` : "");
+  return html`<div class="group">
+    <${Row} title=${`Aperture ${version}`} hint=${line}>
+      ${u.status === "available" ? html`<${Button} variant="primary" icon="download" onClick=${installUpdate}>Install ${u.info?.version}</${Button}>` : null}
+      ${u.status === "ready" ? html`<${Button} variant="primary" icon="refresh" onClick=${restartApp}>Restart now</${Button}>` : null}
+      <${Button} icon="refresh" disabled=${["checking", "downloading", "installing"].includes(u.status)} onClick=${() => checkForUpdate({ manual: true })}>Check for updates</${Button}>
+    </${Row}>
+    <${Row} title="Check automatically" hint="Looks for a new version when Aperture starts and every few hours, and asks before installing anything. Every update is checked against the maintainer's signature first.">
+      <${Switch} checked=${app.settings.update.auto} label="Check for updates automatically" onChange=${(v) => set("update.auto", v)} />
+    </${Row}>
+  </div>`;
+}
+
 function About() {
   return html`<div>
     <h2>About</h2>
+    <${Updates} />
     <p>Aperture is a native client for Stremio-compatible addons, for Linux, Windows and Android. It talks the open addon protocol and is not affiliated with Stremio or Nuvio.</p>
     <p class="muted">${bridge.isAndroid ? "Android shell: Tauri + the system WebView." : "Desktop shell: Tauri + WebKitGTK."} Core (downloads, rooms, networking): Rust. Interface: Preact.</p>
     <p class="muted">${bridge.isDesktop ? (bridge.isAndroid ? "Running in the Android app." : "Running in the desktop app.") : "Running in a browser preview: downloads are simulated and room hosting is unavailable."}</p>
