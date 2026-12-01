@@ -12,11 +12,15 @@
         </intent>
     </queries>
 
-    <!-- AndroidTV support -->
+    <!-- AndroidTV support. One APK serves phones and televisions: the leanback launcher is
+         advertised, but neither the TV software nor a touchscreen is required, so the same build
+         installs on a phone and on a Google TV streamer. -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
     <application
         android:icon="@mipmap/ic_launcher"
+        android:banner="@drawable/tv_banner"
         android:label="@string/app_name"
         android:theme="@style/Theme.aperture"
         android:usesCleartextTraffic="${usesCleartextTraffic}">

@@ -1,0 +1,37 @@
+/* ---------- the 10-foot build: Android TV / Google TV ----------
+   Same Dark Room, sat further away: type and targets grow for a sofa, and the focus ring becomes
+   the pointer, because a remote has nothing else. The arrows themselves are handled in
+   ui/src/tv.js; this file only sets the sizes. */
+
+/* Poster size follows the appearance setting, just a step larger at each setting. */
+html.tv[data-poster="s"] { --poster-w: 168px; }
+html.tv[data-poster="m"] { --poster-w: 212px; }
+html.tv[data-poster="l"] { --poster-w: 258px; }
+
+/* The focus ring is how you see where you are: thicker, and never animated (keyboard actions
+   don't animate). It is `:focus`, not `:focus-visible`: there is no pointer here, and the ring
+   must also appear on the control the app focuses for you when a screen opens. */
+html.tv :focus { outline: 3px solid var(--text); outline-offset: 4px; border-radius: 8px; }
+html.tv .card > a:focus { outline-offset: 3px; border-radius: var(--r-art); }
+
+/* Nothing is hovered on a television, so the continue-watching play affordance is simply shown. */
+html.tv .resume-play { opacity: 1; transform: none; }
+/* The card's corner actions (bookmark, folder, dismiss) are not reachable with a remote; the
+   same actions live on the detail page, so leave the tile clean. */
+html.tv .card-actions, html.tv .resume-x { display: none; }
+html.tv .scroll-btn { display: none; } /* the focused card scrolls its shelf into view */
+
+/* Remote-sized targets. The phone rules key off (pointer: coarse), which a TV does not report. */
+html.tv .btn { height: 44px; padding: 0 20px; }
+html.tv .icon-btn { width: 44px; height: 44px; }
+html.tv .side-link { height: 44px; }
+html.tv .topbar { height: 76px; }
+html.tv .search { height: 44px; }
+html.tv .seek, html.tv .scrub { height: 40px; }
+html.tv .segmented button { height: 40px; }
+html.tv .menu-row { height: 48px; }
+html.tv .link-btn { padding: 8px 0; }
+
+/* Focus scrolls a control into view; leave it breathing room instead of pinning it to the top
+   edge under the bar (and to the edge of a shelf). */
+html.tv :is(a, button, input, select, textarea) { scroll-margin: 84px; }

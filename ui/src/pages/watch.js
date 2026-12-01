@@ -129,12 +129,21 @@ export function Watch() {
       else if (k === "f") (used(), toggleFs());
       else if (k === "n" && info?.type === "series") (used(), next());
       else if (k === "Escape") (used(), exit());
+      // A remote's OK button: on a control it presses it; on the picture it plays and pauses.
+      else if (k === "Enter" && !e.target.closest?.("button, a, input, select, textarea, [role='button']")) (used(), controls.toggle());
       else if (k === "[") (used(), controls.speed(Math.max(0.5, pb.speed - 0.25)));
       else if (k === "]") (used(), controls.speed(Math.min(2, pb.speed + 0.25)));
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
+
+  // The TV remote's play/pause key never reaches the page: MainActivity turns it into this event.
+  useEffect(() => {
+    const onMedia = (e) => (e.detail === "toggle" ? controls.toggle() : controls.pause(e.detail === "pause"));
+    window.addEventListener("aperture:media", onMedia);
+    return () => window.removeEventListener("aperture:media", onMedia);
+  }, []);
 
   // An open menu closes on Escape or a press outside the menus and their buttons.
   useEffect(() => {

@@ -298,12 +298,21 @@ export function Player() {
       else if (k === "c") (used(), chooseSub(subSel >= 0 ? -1 : subs.length ? 0 : -1));
       else if (k === "n" && info?.type === "series") (used(), next());
       else if (k === "Escape") (used(), menu ? setMenu(null) : exit());
+      // A remote's OK button: on a control it presses it; on the picture it plays and pauses.
+      else if (k === "Enter" && !e.target.closest?.("button, a, input, select, textarea, [role='button']")) (used(), toggle());
       else if (k === "[") (used(), (v().playbackRate = Math.max(0.5, v().playbackRate - 0.25)));
       else if (k === "]") (used(), (v().playbackRate = Math.min(2, v().playbackRate + 0.25)));
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
+
+  // The TV remote's play/pause key never reaches the page: MainActivity turns it into this event.
+  useEffect(() => {
+    const onMedia = (e) => (e.detail === "toggle" ? toggle() : e.detail === "pause" ? v()?.pause() : v()?.play());
+    window.addEventListener("aperture:media", onMedia);
+    return () => window.removeEventListener("aperture:media", onMedia);
+  }, []);
 
   // An open menu closes on a press anywhere outside the menus and their buttons.
   useEffect(() => {

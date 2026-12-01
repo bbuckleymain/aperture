@@ -25,6 +25,7 @@ import { usePlayback, play } from "./session.js";
 import { LOGO_RING, LOGO_BLADES, LOGO_OPENING } from "./logo.js";
 import { runExitHooks } from "./lifecycle.js";
 import { flushState } from "./store.js";
+import { installTV, isTV, focusFirst } from "./tv.js";
 
 // Dev only: handy in the browser console and for end-to-end checks.
 import * as skipMod from "./skip.js";
@@ -260,6 +261,13 @@ function App() {
     main.current?.scrollTo({ top: 0 });
   }, [route.segs[0], route.segs[1], route.segs[2]]);
 
+  // On a television every screen change must leave the focus ring somewhere useful.
+  useEffect(() => {
+    if (!isTV || !ready) return;
+    const t = setTimeout(focusFirst, 60);
+    return () => clearTimeout(t);
+  }, [route.raw, ready]);
+
   if (!ready) return html`<div class="boot" aria-busy="true"></div>`;
   if (route.segs[0] === "play") return html`<${Player} /><${Toasts} />`;
   if (route.segs[0] === "watch") return html`<${Watch} /><${Toasts} />`;
@@ -283,9 +291,11 @@ async function boot() {
   await loadApp();
   startUpdater();
   const s = getApp().settings;
-  applyTheme(s.appearance);
+  // The platform classes come first: the theme's type scale is one step larger on a television.
   document.documentElement.classList.toggle("desktop", bridge.isDesktop && !bridge.isAndroid);
   document.documentElement.classList.toggle("android", bridge.isAndroid);
+  if (isTV) installTV();
+  applyTheme(s.appearance);
 
   try {
     await bridge.downloads.onChange((items) => live.set((st) => ({ ...st, downloads: items })));

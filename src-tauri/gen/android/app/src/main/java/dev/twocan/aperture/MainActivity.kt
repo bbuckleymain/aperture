@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.KeyEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
@@ -48,6 +49,9 @@ class MainActivity : TauriActivity() {
     // Only the app's own bundled pages ever load in this WebView, so this bridge is not
     // reachable from addon content. Keep it that way: never load remote pages here.
     webView.addJavascriptInterface(Native(), "ApertureAndroid")
+    // A television has no touch, so nothing else ever focuses the page: without this the remote's
+    // arrow keys go to Android's focus search instead of the UI.
+    webView.post { webView.requestFocus() }
     holdInsets()
   }
 
@@ -81,6 +85,12 @@ class MainActivity : TauriActivity() {
     super.onPause()
   }
 
+  override fun onResume() {
+    super.onResume()
+    // Coming back from the launcher can leave no view focused; the remote would then be dead.
+    web?.post { web?.requestFocus() }
+  }
+
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     super.onWindowFocusChanged(hasFocus)
     // A dialog, a rotation or coming back from the background hands the system bars back. While
@@ -93,6 +103,31 @@ class MainActivity : TauriActivity() {
     // Rotating to landscape (or a theme change) can re-show the bars even though the window keeps
     // focus, so this cannot rely on onWindowFocusChanged.
     if (immersive) hideSystemBars()
+  }
+
+  /** True on Android TV / Google TV: the same app, laid out for a sofa and a D-pad remote. */
+  private val isTV: Boolean
+    get() = (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+
+  /**
+   * A television remote's play/pause is a media key, and media keys never reach the WebView. Pass
+   * it to the page, where each player drives its own engine; with nothing playing it does nothing.
+   * Phones keep their own media-key handling (notifications, other apps), so this is TV-only.
+   */
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    if (isTV && event.action == KeyEvent.ACTION_DOWN) {
+      val action = when (event.keyCode) {
+        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> "toggle"
+        KeyEvent.KEYCODE_MEDIA_PLAY -> "play"
+        KeyEvent.KEYCODE_MEDIA_PAUSE -> "pause"
+        else -> null
+      }
+      if (action != null) {
+        toJs("window.__apertureMedia && window.__apertureMedia('$action')")
+        return true
+      }
+    }
+    return super.dispatchKeyEvent(event)
   }
 
   private var immersive = false
@@ -209,6 +244,10 @@ class MainActivity : TauriActivity() {
 
   /** The surface the page calls as `window.ApertureAndroid`. Every method returns quickly. */
   inner class Native {
+    /** True on Android TV / Google TV: the same app, laid out for a sofa and a D-pad remote. */
+    @JavascriptInterface
+    fun isTelevision(): Boolean = isTV
+
     /** Match the bars to the theme: `ground` is the page background, `lightBars` means dark icons. */
     @JavascriptInterface
     fun setChrome(ground: String, lightBars: Boolean) {

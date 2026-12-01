@@ -18,6 +18,8 @@ export const mpvInstallCmd = isWindows ? "winget install mpv" : "sudo dnf instal
 export const isAndroid = (isDesktop && /Android/i.test(navigator.userAgent)) || (!isDesktop && params.has("android"));
 /** The small Kotlin bridge in MainActivity (absent on desktop and in a browser). */
 const native = isDesktop && isAndroid ? window.ApertureAndroid : null;
+/** Android TV / Google TV: the same app, driven by a remote. `?tv` simulates it in a browser. */
+export const isTelevision = isAndroid && (!!native?.isTelevision?.() || (!isDesktop && params.has("tv")));
 
 const invoke = async (cmd, args) => {
   try {

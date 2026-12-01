@@ -143,7 +143,9 @@ export function applyAppearance(a) {
   root.dataset.font = a.font === "system" ? "system" : "inter";
   if (a.motion === "system") delete root.dataset.motion;
   else root.dataset.motion = a.motion;
-  root.style.fontSize = `${(16 * a.scale) / 100}px`;
+  // A television is watched from a sofa, so the same scale is one step larger there.
+  const tv = root.classList.contains("tv") ? 1.15 : 1;
+  root.style.fontSize = `${(16 * a.scale * tv) / 100}px`;
   root.style.setProperty("--cue-size", `${1.6 * (a.subSize / 100)}rem`);
 }
 
