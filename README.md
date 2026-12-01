@@ -1,6 +1,6 @@
 # Aperture
 
-A native Linux desktop client for **Stremio-compatible addons**, in the spirit of Nuvio. It speaks the open addon protocol, so any Stremio addon works. It is not a rebrand of the Stremio shell and is not affiliated with Stremio, Nuvio or Valve.
+A native client for **Stremio-compatible addons** on Linux, Windows and Android, in the spirit of Nuvio. It speaks the open addon protocol, so any Stremio addon works. It is not a rebrand of the Stremio shell and is not affiliated with Stremio, Nuvio or Valve.
 
 | Feature | What it does |
 | --- | --- |
@@ -37,6 +37,16 @@ mpv comes from RPM Fusion on Fedora: `sudo dnf install mpv` (enable RPM Fusion f
 **mpv inside the window.** With libmpv installed (`sudo dnf install mpv-libs`), mpv draws inside Aperture under its own controls instead of opening a separate window, the way Stremio's desktop shell does it (libmpv render API on a GL surface under the transparent web view). Toggle it in **Settings → Playback**. Without libmpv, mpv keeps its own window. No-sudo setups can drop `libmpv.so.2` into `~/.local/share/aperture/libmpv/`.
 
 If the window is blank on some Nvidia or Wayland setups: `WEBKIT_DISABLE_DMABUF_RENDERER=1 aperture`.
+
+## Install on Windows
+
+Download `Aperture_<version>_x64-setup.exe` from the [latest release](https://github.com/bbuckleymain/aperture/releases/latest) and run it. It installs for your user only (no admin prompt) and bundles **mpv**, so streams that the built-in player can't decode (HEVC, Dolby Vision, Atmos, MKV) play out of the box. Windows 10 or 11, 64-bit. The installer isn't code-signed, so SmartScreen may say "Windows protected your PC": choose **More info → Run anyway**.
+
+Windows plays video in mpv's own window (controlled from Aperture's Now Playing bar); playing inside the Aperture window is Linux and Android only for now. To use your own mpv instead of the bundled one, set `APERTURE_MPV` to its `mpv.exe`. The bundled player is [shinchiro's build](https://github.com/shinchiro/mpv-winbuild-cmake) (GPL); its source is available there.
+
+The Windows build is made and tested by `.github/workflows/windows.yml` on a real Windows machine: tests, installer, install, launch and a screenshot. `gh workflow run windows.yml -f tag=vX.Y.Z` attaches the installer to a release.
+
+If playback freezes now and then, `mpv.log` in Aperture's data folder (`%APPDATA%\dev.twocan.aperture` on Windows, `~/.local/share/dev.twocan.aperture` on Linux) records stalls and reconnects.
 
 ## Android
 
