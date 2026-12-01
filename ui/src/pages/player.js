@@ -11,6 +11,7 @@ import { createTracker, mediaToast } from "../tracker.js";
 import { followMedia, playNext, titleOf, play as playSession } from "../session.js";
 import * as A from "../actions.js";
 import { go, back } from "../router.js";
+import { SkipButton, autoSkip } from "../skip.js";
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
@@ -361,7 +362,7 @@ export function Player() {
   return html`<div class=${"player" + (show || menu ? "" : " idle") + (chatOpen ? " with-chat" : "")} onMouseMove=${() => ptype.current !== "touch" && wake()}>
     <div class="stage">
       <video ref=${videoRef} playsinline preload="auto" onPointerDown=${(e) => ((ptype.current = e.pointerType), (shownAtDown.current = shownRef.current))} onClick=${onVideoClick} onDblClick=${() => ptype.current !== "touch" && toggleFs()}
-        onTimeUpdate=${(e) => (setT(e.target.currentTime), e.target.buffered.length && setBuffered(e.target.buffered.end(e.target.buffered.length - 1)), feed())}
+        onTimeUpdate=${(e) => (setT(e.target.currentTime), autoSkip(e.target.currentTime, (x) => (e.target.currentTime = x)), e.target.buffered.length && setBuffered(e.target.buffered.end(e.target.buffered.length - 1)), feed())}
         onPlay=${() => (setPaused(false), setWaiting(false), feed())} onPause=${() => (setPaused(true), feed())} onEnded=${onEnded}
         onSeeking=${(e) => setT(e.target.currentTime)} onSeeked=${feed} onRateChange=${(e) => (setRate(e.target.playbackRate), feed())}
         onLoadedMetadata=${(e) => setDur(e.target.duration)} onDurationChange=${(e) => setDur(e.target.duration)}
@@ -376,6 +377,7 @@ export function Player() {
       </div>
 
       ${flash ? html`<div class=${"p-flash " + (flash.side < 0 ? "left" : "right")} key=${flash.n} aria-hidden="true"><${Icon} name=${flash.side < 0 ? "rewind" : "forward"} size=${28} /><span>${flash.secs} seconds</span></div>` : null}
+      <${SkipButton} pos=${t} onSkip=${(x) => { if (v()) v().currentTime = x; }} />
       ${waiting && !err ? html`<div class="p-spinner" role="status" aria-label="Buffering"></div>` : null}
       ${err
         ? html`<div class="p-error" role="alert"><h2>Can't play this in the built-in player</h2><p>${err}</p>

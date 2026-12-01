@@ -84,6 +84,7 @@ async fn observes_properties_and_sends_commands() {
         "pause",
         "track-list",
         "paused-for-cache",
+        "chapter-list",
     ] {
         assert!(
             observed.contains(&want.to_string()),
@@ -111,6 +112,11 @@ async fn observes_properties_and_sends_commands() {
     push.send(prop(
         "track-list",
         json!([{"id":1,"type":"audio","lang":"eng","selected":true},{"id":1,"type":"video"}]),
+    ))
+    .unwrap();
+    push.send(prop(
+        "chapter-list",
+        json!([{"title":"Opening","time":0.0},{"title":"Part A","time":88.0}]),
     ))
     .unwrap();
     push.send(json!({"event":"end-file","reason":"eof"}))
@@ -152,6 +158,10 @@ async fn observes_properties_and_sends_commands() {
     assert!(got.iter().any(
         |e| matches!(e, MpvEvent::Tracks { tracks } if tracks.len() == 1 && tracks[0].selected)
     ));
+    assert!(got.iter().any(|e| matches!(
+        e,
+        MpvEvent::Chapters { chapters } if chapters.len() == 2 && chapters[0].title == "Opening" && chapters[1].time == 88.0
+    )));
     let ends: Vec<_> = got
         .iter()
         .filter_map(|e| match e {

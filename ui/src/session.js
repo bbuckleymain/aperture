@@ -8,6 +8,7 @@ import { onExit } from "./lifecycle.js";
 import { fetchMeta, fetchStreams, describeStream } from "./addons.js";
 import { pickStream, chooseTracks, mpvLangs } from "./pick.js";
 import { go, back, detailHref } from "./router.js";
+import { loadSkip, setChapters, durationKnown, autoSkip } from "./skip.js";
 
 const EMPTY = { engine: null, inside: false, info: null, pos: 0, dur: 0, paused: true, speed: 1, volume: 100, tracks: [], ended: false, busy: false, buffering: false };
 export const playback = createStore(EMPTY);
@@ -98,6 +99,7 @@ export async function play(info, { announce = true, engine } = {}) {
   if (chosen === "mpv" && !live.get().mpv) chosen = otherPlayer() || "builtin"; // "other player" means an app on Android
   if (announce) announceMedia(info);
   rememberSource(info);
+  if (chosen !== "external") loadSkip(info); // intro and credits times; nothing waits for them
   if (chosen === "external") {
     await playExternal(info);
     return;
@@ -134,8 +136,12 @@ async function startMpv(info) {
   const myOffMpv = await bridge.mpv.onEvent(async (ev) => {
     if (ev.session !== mine) return; // a replaced mpv saying goodbye
     if (ev.kind === "state") {
+      if (ev.dur && !playback.get().dur) durationKnown(ev.dur);
+      autoSkip(ev.pos, (t) => bridge.mpv.seek(t));
       playback.set((s) => ({ ...s, busy: false, pos: ev.pos, dur: ev.dur || s.dur, paused: ev.paused, speed: ev.speed, volume: ev.volume, buffering: !!ev.buffering }));
       myTracker.update(ev);
+    } else if (ev.kind === "chapters") {
+      setChapters(ev.chapters, playback.get().dur);
     } else if (ev.kind === "tracks") {
       playback.set((s) => ({ ...s, tracks: ev.tracks }));
       // The first time mpv lists the tracks, apply the viewer's language preferences.

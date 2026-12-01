@@ -5,6 +5,7 @@ import { useLive } from "../store.js";
 import { IconButton } from "../components.js";
 import { usePlayback, controls, stop, playNext, titleOf, rememberTrack } from "../session.js";
 import { go } from "../router.js";
+import { useSkipStore, currentSegment, label as skipLabel } from "../skip.js";
 
 const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
 
@@ -47,7 +48,9 @@ export function Dock() {
   const [menu, setMenu] = useState(null);
   const [scrub, setScrub] = useState(null);
   const bar = useRef();
+  const skipState = useSkipStore();
   if (pb.engine !== "mpv" || !pb.info) return null;
+  const skipSeg = pb.inside ? null : currentSegment(skipState, pb.pos); // inside the window, the player has its own
   const { info } = pb;
   const pos = scrub ?? pb.pos;
   const pct = pb.dur ? Math.min(100, (pos / pb.dur) * 100) : 0;
@@ -84,6 +87,7 @@ export function Dock() {
         <button class="play-btn" aria-label=${pb.paused ? "Play" : "Pause"} onClick=${controls.toggle}><${Icon} name=${pb.paused ? "play" : "pause"} size=${18} /></button>
         <${IconButton} icon="forward" label="Forward 10 seconds" onClick=${() => controls.skip(10)} />
         ${info.type === "series" ? html`<${IconButton} icon="next" label="Next episode" disabled=${pb.busy} onClick=${() => playNext(info)} />` : null}
+        ${skipSeg ? html`<button class="dock-skip" onClick=${() => controls.seek(skipSeg.end)}>${skipLabel(skipSeg.kind)}</button>` : null}
       </div>
       <div class="dock-scrub">
         <span class="time">${clock(pos)}</span>

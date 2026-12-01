@@ -212,6 +212,9 @@ function Playback() {
           <${Switch} checked=${p.inside && mpvInside} disabled=${!mpvInside} label="Play mpv inside Aperture" onChange=${(v) => set("player.inside", v)} />
         </${Row}>`
       : null}
+    <${Row} title="Skip intros and credits" hint="Shows a Skip button during intros, recaps and end credits when a community database (IntroDB, AniSkip) or the file's chapters know where they are. Automatic jumps over them the first time playback reaches one.">
+      <${Segmented} label="Skip intros and credits" value=${p.skip || "button"} onChange=${(v) => set("player.skip", v)} options=${[{ value: "button", label: "Button" }, { value: "auto", label: "Automatic" }, { value: "off", label: "Off" }]} />
+    </${Row}>
     <${Row} title="Play next episode automatically" hint="Starts the next episode from the same source when one ends.">
       <${Switch} checked=${p.autoNext} label="Autoplay next" onChange=${(v) => set("player.autoNext", v)} />
     </${Row}>

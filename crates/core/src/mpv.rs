@@ -46,6 +46,10 @@ pub enum MpvEvent {
     Tracks {
         tracks: Vec<Track>,
     },
+    /// The file's chapter marks, in order (many releases name them "Intro", "Ending"…).
+    Chapters {
+        chapters: Vec<Chapter>,
+    },
     /// The file finished (`eof`), was stopped, or failed (`error`).
     End {
         reason: String,
@@ -169,6 +173,32 @@ impl MpvHandle {
     }
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Chapter {
+    pub title: String,
+    /// Seconds from the start.
+    pub time: f64,
+}
+
+fn parse_chapters(list: &Value) -> Vec<Chapter> {
+    list.as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|c| {
+                    Some(Chapter {
+                        time: c.get("time")?.as_f64()?,
+                        title: c
+                            .get("title")
+                            .and_then(|t| t.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn parse_tracks(list: &Value) -> Vec<Track> {
     list.as_array()
         .map(|a| {
@@ -231,6 +261,7 @@ pub async fn connect(socket: &Path, wait: Duration, sink: EventSink) -> Result<M
         "seeking",
         "track-list",
         "paused-for-cache",
+        "chapter-list",
     ]
     .iter()
     .enumerate()
@@ -274,6 +305,12 @@ pub async fn connect(socket: &Path, wait: Duration, sink: EventSink) -> Result<M
                     if name == "track-list" {
                         sink(MpvEvent::Tracks {
                             tracks: parse_tracks(&data),
+                        });
+                        continue;
+                    }
+                    if name == "chapter-list" {
+                        sink(MpvEvent::Chapters {
+                            chapters: parse_chapters(&data),
                         });
                         continue;
                     }
@@ -469,6 +506,21 @@ mod tests {
                 MpvEvent::Closed
             ]
         );
+    }
+
+    #[test]
+    fn chapters_keep_time_and_title() {
+        let list = json!([
+            {"title":"Intro","time":0.0},
+            {"title":"Episode","time":92.5},
+            {"time":1300.0}
+        ]);
+        let c = parse_chapters(&list);
+        assert_eq!(c.len(), 3);
+        assert_eq!(c[0].title, "Intro");
+        assert_eq!(c[1].time, 92.5);
+        assert_eq!(c[2].title, "");
+        assert!(parse_chapters(&json!(null)).is_empty());
     }
 
     #[test]

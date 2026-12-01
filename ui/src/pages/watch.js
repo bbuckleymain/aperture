@@ -7,6 +7,7 @@ import { IconButton, Button } from "../components.js";
 import * as bridge from "../bridge.js";
 import { usePlayback, playback, controls, playNext, titleOf, rememberTrack, leaveInside } from "../session.js";
 import { ChatPanel } from "./player.js";
+import { SkipButton } from "../skip.js";
 import { go } from "../router.js";
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
@@ -26,6 +27,11 @@ export function Watch() {
   const [chatOpen, setChatOpen] = useState(false);
   const [unread, setUnread] = useState(0);
   const [nextBusy, setNextBusy] = useState(false);
+  const [flash, setFlash] = useState(null); // double-tap seek feedback: { side, secs, n }
+  const ptype = useRef("mouse"); // "touch" while the last input was a finger
+  const shownAtDown = useRef(true);
+  const lastTap = useRef({ t: 0, side: 0, timer: 0, secs: 0 });
+  const flashTimer = useRef(0);
 
   // Nothing playing inside the window (opened by hand, or mpv went away): leave. Not at once, though:
   // between two episodes there is a moment with no session at all.
@@ -63,6 +69,36 @@ export function Watch() {
   const toggleFs = async () => {
     await bridge.sys.fullscreen(!fs).catch(() => {});
     setFs(!fs);
+  };
+
+  // Touch: a tap shows or hides the controls, so it never pauses by accident. Double-tap in the
+  // middle pauses, double-tap on a side seeks 10 seconds. (A mouse keeps click-to-pause.)
+  const shownRef = useRef(true);
+  shownRef.current = show;
+  const onStageClick = (e) => {
+    if (e.target !== e.currentTarget) return;
+    if (ptype.current !== "touch") return controls.toggle();
+    const L = lastTap.current;
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width;
+    const side = x < 0.35 ? -1 : x > 0.65 ? 1 : 0;
+    const now = Date.now();
+    if (now - L.t < 320 && L.side === side) {
+      clearTimeout(L.timer);
+      L.t = 0;
+      if (side === 0) return (controls.toggle(), setShow(true));
+      L.secs = flash && flash.side === side ? L.secs + 10 : 10;
+      controls.skip(side * 10);
+      setFlash({ side, secs: L.secs, n: now });
+      clearTimeout(flashTimer.current);
+      flashTimer.current = setTimeout(() => ((L.secs = 0), setFlash(null)), 700);
+      return;
+    }
+    L.t = now;
+    L.side = side;
+    const wasShown = shownAtDown.current;
+    clearTimeout(L.timer);
+    L.timer = setTimeout(() => (wasShown && !playback.get().paused ? setShow(false) : wake()), 320);
   };
   const exit = () => (fs ? toggleFs() : leaveInside());
   const next = async () => {
@@ -165,8 +201,10 @@ export function Watch() {
     </div>`;
   };
 
-  return html`<div class=${"player inside" + (show || menu ? "" : " idle") + (chatOpen ? " with-chat" : "") + (starting ? " starting" : "")} onMouseMove=${wake}>
-    <div class="stage" onClick=${(e) => e.target === e.currentTarget && controls.toggle()} onDblClick=${(e) => e.target === e.currentTarget && toggleFs()}>
+  return html`<div class=${"player inside" + (show || menu ? "" : " idle") + (chatOpen ? " with-chat" : "") + (starting ? " starting" : "")} onMouseMove=${() => ptype.current !== "touch" && wake()}>
+    <div class="stage" onPointerDown=${(e) => ((ptype.current = e.pointerType), (shownAtDown.current = shownRef.current))} onClick=${onStageClick} onDblClick=${(e) => e.target === e.currentTarget && ptype.current !== "touch" && toggleFs()}>
+      ${flash ? html`<div class=${"p-flash " + (flash.side < 0 ? "left" : "right")} key=${flash.n} aria-hidden="true"><${Icon} name=${flash.side < 0 ? "rewind" : "forward"} size=${28} /><span>${flash.secs} seconds</span></div>` : null}
+      <${SkipButton} pos=${pb.pos} onSkip=${(t) => controls.seek(t)} />
       <div class="p-top">
         <${IconButton} icon="back" label="Back" onClick=${exit} />
         <div class="p-title"><b>${info.name}</b>${info.season != null ? html`<span>S${info.season} E${info.episode}${info.episodeTitle ? " · " + info.episodeTitle : ""}</span>` : null}</div>

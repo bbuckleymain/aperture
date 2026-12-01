@@ -70,7 +70,7 @@ export const DEFAULTS = {
       subSize: 100,
       custom: { bg: "#0a0a0a", text: "#f5f5f5", accent: "#3dd6c3" },
     },
-    player: { autoNext: true, inside: true, engine: "auto", quality: "auto", autoPick: true, preferSubs: true, reuseSource: true, audioLang: "original", subLang: "eng", subMode: "foreign" },
+    player: { autoNext: true, skip: "button", inside: true, engine: "auto", quality: "auto", autoPick: true, preferSubs: true, reuseSource: true, audioLang: "original", subLang: "eng", subMode: "foreign" },
     downloads: { dir: "", max: 2 },
     simkl: { clientId: "", token: "", user: "", autoScrobble: true, autoSync: true, lastSync: 0, pending: [] },
     together: { name: "", port: 8787, server: "" },
