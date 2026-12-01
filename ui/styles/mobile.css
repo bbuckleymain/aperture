@@ -5,6 +5,13 @@
 
 .scrim, .top-settings { display: none; }
 
+/* The on-screen keyboard slides over the app (Android reports its height as --kb). Nothing reflows:
+   only what would sit under it moves up, and scrolling content gets room to clear it. */
+html.kb-open .main { padding-bottom: calc(var(--kb) + 24px); }
+html.kb-open .popover { bottom: var(--kb) !important; max-height: calc(85dvh - var(--kb)); }
+html.kb-open .toasts { bottom: calc(var(--kb) + 16px); }
+html.kb-open .chat { bottom: var(--kb); }
+
 /* --- every touch device: bigger hit areas, no hover assumptions --- */
 html { -webkit-tap-highlight-color: transparent; }
 body { overscroll-behavior: none; }

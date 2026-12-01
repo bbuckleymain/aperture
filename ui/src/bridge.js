@@ -219,6 +219,39 @@ export const sys = {
   },
 };
 
+// ---------- on-screen keyboard (Android) ----------
+
+/** The nearest ancestor that scrolls, or null. */
+function scroller(el) {
+  for (let n = el.parentElement; n; n = n.parentElement) {
+    const o = getComputedStyle(n).overflowY;
+    if ((o === "auto" || o === "scroll") && n.scrollHeight > n.clientHeight) return n;
+  }
+  return null;
+}
+
+/** If the keyboard (height `kb`) hides the focused field, scroll it up just enough to show it. */
+function revealFocused(kb) {
+  const el = document.activeElement;
+  if (!kb || !el || !/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
+  const hiddenBy = el.getBoundingClientRect().bottom - (window.innerHeight - kb) + 16;
+  if (hiddenBy > 0) scroller(el)?.scrollBy({ top: hiddenBy });
+}
+
+let keyboard = 0;
+/**
+ * The keyboard slides over the app instead of shrinking it (MainActivity reports its height in
+ * CSS pixels). `--kb` and `html.kb-open` let the layout make room only where it has to.
+ */
+window.__apertureKeyboard = (px) => {
+  keyboard = Math.max(0, Number(px) || 0);
+  const root = document.documentElement;
+  root.style.setProperty("--kb", `${keyboard}px`);
+  root.classList.toggle("kb-open", keyboard > 0);
+  requestAnimationFrame(() => revealFocused(keyboard)); // after the padding above has applied
+};
+if (native) document.addEventListener("focusin", () => keyboard && setTimeout(() => revealFocused(keyboard), 50));
+
 // ---------- another app's player (Android) ----------
 
 let externalCb = null;

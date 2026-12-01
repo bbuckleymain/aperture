@@ -48,16 +48,25 @@ class MainActivity : TauriActivity() {
     holdInsets()
   }
 
-  /** Keep the page between the system bars (and above the keyboard); cutouts count as bars. */
+  private var keyboardPx = -1
+
+  /**
+   * Keep the page between the system bars; cutouts count as bars. The keyboard doesn't shrink the
+   * page (that reflowed every screen): it slides over it, and the page hears its height through
+   * `window.__apertureKeyboard(cssPx)` to make room only where it's needed.
+   */
   private fun holdInsets() {
     val content = findViewById<View>(android.R.id.content)
     content.setBackgroundColor(Color.BLACK)
     ViewCompat.setOnApplyWindowInsetsListener(content) { v, insets ->
-      val type = WindowInsetsCompat.Type.systemBars() or
-        WindowInsetsCompat.Type.displayCutout() or
-        WindowInsetsCompat.Type.ime()
-      val b = insets.getInsets(type)
-      v.setPadding(b.left, b.top, b.right, b.bottom)
+      val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+      v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+      val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+      val kb = Math.round((ime - bars.bottom).coerceAtLeast(0) / resources.displayMetrics.density)
+      if (kb != keyboardPx) {
+        keyboardPx = kb
+        toJs("window.__apertureKeyboard && window.__apertureKeyboard($kb)")
+      }
       WindowInsetsCompat.CONSUMED
     }
     ViewCompat.requestApplyInsets(content)
