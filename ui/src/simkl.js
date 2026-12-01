@@ -33,6 +33,15 @@ async function call(path, { method = "GET", body, auth = true } = {}) {
 // V2 is tried first; older apps fall back to the PIN flow.
 
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
+// AUTH V2 grants read-only access unless write is asked for by name, and says nothing about it
+// until the first upload fails with 403 insufficient_scope.
+const SCOPE = "media:read media:write";
+
+/** Whether a token response's `scope` allows uploads. Older (non-V2) responses don't say: assume yes. */
+export const grantsWrite = (scope) => scope == null || /(^|\s|,)media:write(\s|,|$)/.test(String(scope));
+
+/** Simkl refused because the login is read-only (connected before Aperture asked for write access). */
+export const isReadOnlyError = (e) => e?.status === 403 && /insufficient_scope/.test(String(e?.body || ""));
 
 /** What to do with a failed /oauth2/token poll: keep "waiting", "slow_down", or "stop". */
 export function deviceTokenStep(body) {
@@ -53,7 +62,7 @@ export async function startPin(clientId) {
       url: `${API}/oauth2/device`,
       method: "POST",
       headers: { "Content-Type": "application/json", "simkl-api-key": clientId },
-      body: JSON.stringify({ client_id: clientId }),
+      body: JSON.stringify({ client_id: clientId, scope: SCOPE }),
     });
     if (r.user_code && r.device_code) {
       return {
@@ -86,7 +95,7 @@ async function pollOnce(clientId, pin) {
         headers: { "Content-Type": "application/json", "simkl-api-key": clientId },
         body: JSON.stringify({ grant_type: DEVICE_GRANT, device_code: pin.device_code, client_id: clientId }),
       });
-      return r.access_token ? { token: r.access_token } : { step: "waiting" };
+      return r.access_token ? { token: r.access_token, scope: r.scope } : { step: "waiting" };
     } catch (e) {
       return { step: e.status ? deviceTokenStep(e.body) : "waiting" };
     }
@@ -110,6 +119,7 @@ export async function waitForPin(clientId, pin, signal) {
     await new Promise((r) => setTimeout(r, every));
     if (signal?.aborted) return null;
     const r = await pollOnce(clientId, pin);
+    if (r.token && !grantsWrite(r.scope)) throw new Error("Simkl only allowed reading, so Aperture couldn't upload what you watch. Connect again and allow access.");
     if (r.token) return r.token;
     if (r.step === "slow_down") every += 5000;
     if (r.step === "stop") return null;
@@ -128,6 +138,14 @@ export async function saveLogin(clientId, token) {
   } catch {
     /* name is cosmetic */
   }
+}
+
+/** Sign in again without losing anything: the upload queue and last sync time stay. */
+export function reconnect() {
+  mutate((s) => {
+    s.settings.simkl.token = "";
+    s.settings.simkl.user = "";
+  });
 }
 
 export function logout() {

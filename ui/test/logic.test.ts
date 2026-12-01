@@ -92,6 +92,18 @@ test("simkl device-flow poll errors", () => {
   expect(S.deviceTokenStep("<html>bad gateway</html>")).toBe("waiting");
 });
 
+test("simkl write scope and read-only errors", () => {
+  expect(S.grantsWrite("media:read media:write")).toBe(true);
+  expect(S.grantsWrite("media:write")).toBe(true);
+  expect(S.grantsWrite("media:read,media:write")).toBe(true);
+  expect(S.grantsWrite("media:read")).toBe(false);
+  expect(S.grantsWrite("MEDIA:WRITE")).toBe(false);
+  expect(S.grantsWrite(undefined)).toBe(true); // legacy PIN tokens don't report a scope
+  expect(S.isReadOnlyError({ status: 403, body: '{"error":"insufficient_scope","code":403}' })).toBe(true);
+  expect(S.isReadOnlyError({ status: 403, body: '{"error":"forbidden"}' })).toBe(false);
+  expect(S.isReadOnlyError({ status: 401, body: "insufficient_scope" })).toBe(false);
+});
+
 test("room invites round-trip", () => {
   const s = T.inviteString({ server: "ws://192.168.1.5:8787", code: "amber-fox-42", password: "p w" });
   expect(T.parseInvite(s)).toEqual({ server: "ws://192.168.1.5:8787", code: "amber-fox-42", password: "p w" });

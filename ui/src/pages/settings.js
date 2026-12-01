@@ -461,6 +461,10 @@ function Simkl() {
   const [err, setErr] = useState("");
   const abort = useRef(null);
   useEffect(() => () => abort.current?.abort(), []);
+  // After Reconnect the form comes back: start it from the saved client ID.
+  useEffect(() => {
+    if (!linked && !cid && s.clientId) setCid(s.clientId);
+  }, [linked, s.clientId]);
 
   const connect = async (e) => {
     e.preventDefault();
@@ -490,7 +494,7 @@ function Simkl() {
     try {
       setResult(summary(await simkl.syncNow()));
     } catch (e) {
-      setErr(`Sync failed: ${e.message}`);
+      setErr(simkl.isReadOnlyError(e) ? "readonly" : `Sync failed: ${e.message}`);
     }
     setBusy(false);
   };
@@ -524,7 +528,12 @@ function Simkl() {
           <${Row} title="Scrobble while watching" hint="Tells Simkl what you're watching right now, and marks it watched near the end."><${Switch} checked=${s.autoScrobble} label="Scrobble" onChange=${(v) => set("simkl.autoScrobble", v)} /></${Row}>
           <${Row} title="Waiting to upload" hint="Changes made offline are kept and sent next time.">${s.pending.length ? `${s.pending.length} change${s.pending.length === 1 ? "" : "s"}` : "Nothing"}</${Row}></div>`}
     ${result ? html`<p class="ok-text" role="status">${result}</p>` : null}
-    ${err ? html`<p class="error-text" role="alert">${err}</p>` : null}
+    ${err === "readonly"
+      ? html`<div class="error-text" role="alert"><p>Simkl only let Aperture read your history, so it refuses uploads. Reconnect once to allow them${s.pending.length ? `; your ${s.pending.length} waiting change${s.pending.length === 1 ? " is" : "s are"} kept and sent straight after` : ""}.</p>
+          <${Button} variant="primary" icon="refresh" onClick=${() => (simkl.reconnect(), setErr(""), setResult(""))}>Reconnect</${Button}></div>`
+      : err
+        ? html`<p class="error-text" role="alert">${err}</p>`
+        : null}
     <p class="muted small">Syncs watched films and episodes both ways, plus your plan-to-watch list (shown as the “Simkl watchlist” shelf). Titles need an IMDb id on Simkl to match.</p>
   </div>`;
 }
