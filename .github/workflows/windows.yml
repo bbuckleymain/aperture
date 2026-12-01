@@ -65,8 +65,18 @@ jobs:
         run: bun run build
 
       - name: Build installer
+        shell: pwsh
         working-directory: src-tauri
-        run: bun x @tauri-apps/cli@2 build --bundles nsis
+        run: |
+          # Packaging downloads NSIS and its helper plugin; a bad download fails the checksum now and
+          # then. The compile is cached, so a retry is quick.
+          for ($i = 1; $i -le 3; $i++) {
+            bun x @tauri-apps/cli@2 build --bundles nsis
+            if ($LASTEXITCODE -eq 0) { break }
+            Write-Host "attempt $i failed, retrying"
+            Start-Sleep -Seconds 15
+          }
+          if ($LASTEXITCODE -ne 0) { throw "the installer could not be built" }
 
       - name: Collect installer
         shell: pwsh
