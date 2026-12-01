@@ -5,4 +5,5 @@
   <!-- Aperture's own storage, so a finished download can be opened in another player. -->
   <files-path name="app_files" path="." />
   <external-files-path name="app_external_files" path="." />
+  <external-cache-path name="app_external_cache" path="." />
 </paths>

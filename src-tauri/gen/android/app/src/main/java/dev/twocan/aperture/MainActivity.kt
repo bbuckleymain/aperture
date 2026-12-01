@@ -330,8 +330,10 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun installApk(path: String): String {
       val f = File(path)
-      // Only a file Aperture put in its own cache folder.
-      if (!f.isFile || !f.canonicalPath.startsWith(cacheDir.canonicalPath + File.separator)) {
+      // Only a file inside Aperture's own cache folders (the shell keeps its cache on the app's
+      // external storage; the internal one is checked too).
+      val roots = listOfNotNull(cacheDir, externalCacheDir).map { it.canonicalPath + File.separator }
+      if (!f.isFile || roots.none { f.canonicalPath.startsWith(it) }) {
         return "That isn't an update Aperture downloaded."
       }
       if (!packageManager.canRequestPackageInstalls()) {

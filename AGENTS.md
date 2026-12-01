@@ -20,6 +20,13 @@ Native Linux desktop client for Stremio-compatible addons. Tauri 2 shell, Rust c
 - `ui/src/store.js`: persisted `app` state (mutate with `mutate`) and ephemeral `live` state.
 - `crates/core/src/mpv.rs` mpv IPC · `downloads.rs` · `relay.rs` (protocol is documented at the top of the file).
 
+## Updates (self-update, signed)
+- The app installs only files signed by the maintainer's Ed25519 key. The public key is `PUBLIC_KEY_HEX` in `crates/core/src/update.rs`; the private key lives outside the repo (`~/.config/aperture/update-key.pem`). Never commit it, never print it, never change `PUBLIC_KEY_HEX` without a plan: apps in the field only trust the old key.
+- A signature covers `aperture-update-v1\n<tag>\n<asset name>\n<sha256>\n`. Asset names the updater looks for: `Aperture_*_x64-setup.exe` (Windows), `Aperture-*.x86_64.rpm`, `aperture-linux-x86_64` (the plain binary), `Aperture-*.apk`; each needs a `<name>.sig`. `scripts/sign-release.sh <tag> [--binary <path>]` makes them (the Android release script runs it).
+- Release order: build the RPM, `gh release create vX.Y.Z`, `gh workflow run windows.yml --ref master -f tag=vX.Y.Z`, then `scripts/sign-release.sh vX.Y.Z --binary src-tauri/target/release/aperture`; Android: `scripts/release-android.sh --publish` (needs a clean tree). An unsigned release is simply never offered.
+- Desktop updates follow stable `vX.Y.Z` releases; Android follows the `vX.Y.Z-android.N` pre-releases by build number (N is the versionCode). Check a published release with `cargo run -p aperture-core --example update-dry-run`.
+- Release notes are shown as plain text in the update prompt: keep them simple (no tables or images).
+
 ## Conventions
 - Design rules are in `DESIGN.md` and are enforced by `taste-skill` lint and inspector. Key ones: no hue on controls, flat surfaces, pills, Inter only, no emoji, no shadows at rest. Tag unavoidable lines with `taste-skill-ignore: <reason>`.
 - Motion: press scale 0.97, ease-out curves from `tokens.css`, nothing animates on keyboard actions, always honour `prefers-reduced-motion`. Gate hover with `(hover: hover) and (pointer: fine)`.

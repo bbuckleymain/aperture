@@ -115,4 +115,5 @@ test("release notes become short plain text", () => {
   expect(long.length).toBeLessThanOrEqual(101);
   expect(long.endsWith("…")).toBe(true);
   expect(U.plainNotes(null)).toBe("");
+  expect(U.plainNotes("Settings → *Skip intros* and _more_, not snake_case_name or 2*3*4")).toBe("Settings → Skip intros and more, not snake_case_name or 2*3*4");
 });
