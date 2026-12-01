@@ -1,4 +1,4 @@
-// Simkl sync: PIN login, pull history/watchlist, push watched, scrobble.
+// Simkl sync: device/PIN login, pull history/watchlist, push watched, scrobble.
 // You need a Simkl "client id": create an app at https://simkl.com/settings/developer
 import { httpJson } from "./bridge.js";
 import { getApp, mutate } from "./store.js";
@@ -26,33 +26,93 @@ async function call(path, { method = "GET", body, auth = true } = {}) {
   });
 }
 
-// ---- login (PIN flow) ----
+// ---- login ----
+// Two flows, depending on how the Simkl app was created:
+//  - OAuth 2.0 ("AUTH V2") apps: RFC 8628 device flow, POST /oauth2/device then poll POST /oauth2/token.
+//  - Older apps: GET /oauth/pin then poll GET /oauth/pin/:code.
+// V2 is tried first; older apps fall back to the PIN flow.
+
+const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
+
+/** What to do with a failed /oauth2/token poll: keep "waiting", "slow_down", or "stop". */
+export function deviceTokenStep(body) {
+  let error = "";
+  try {
+    error = JSON.parse(body || "{}").error || "";
+  } catch {
+    /* not JSON: treat as transient */
+  }
+  if (error === "authorization_pending" || !error) return "waiting";
+  if (error === "slow_down") return "slow_down";
+  return "stop"; // expired_token, access_denied, invalid_grant, ...
+}
 
 export async function startPin(clientId) {
+  try {
+    const r = await httpJson({
+      url: `${API}/oauth2/device`,
+      method: "POST",
+      headers: { "Content-Type": "application/json", "simkl-api-key": clientId },
+      body: JSON.stringify({ client_id: clientId }),
+    });
+    if (r.user_code && r.device_code) {
+      return {
+        mode: "device",
+        user_code: r.user_code,
+        device_code: r.device_code,
+        verification_url: r.verification_uri || "https://simkl.com/pin",
+        open_url: r.verification_uri_complete || r.verification_uri || "https://simkl.com/pin",
+        expires_in: r.expires_in,
+        interval: r.interval,
+      };
+    }
+  } catch {
+    /* not an OAuth 2.0 app (or V2 unavailable): try the PIN flow */
+  }
   const r = await httpJson({
     url: `${API}/oauth/pin?client_id=${encodeURIComponent(clientId)}`,
     headers: { "simkl-api-key": clientId },
   });
   if (!r.user_code) throw new Error("Simkl did not return a code. Check the client ID.");
-  return r; // {user_code, verification_url, expires_in, interval}
+  return { mode: "pin", ...r, open_url: r.verification_url }; // {user_code, verification_url, expires_in, interval}
 }
 
-/** Resolves with the token, or null if the code expired or `signal.aborted`. */
+async function pollOnce(clientId, pin) {
+  if (pin.mode === "device") {
+    try {
+      const r = await httpJson({
+        url: `${API}/oauth2/token`,
+        method: "POST",
+        headers: { "Content-Type": "application/json", "simkl-api-key": clientId },
+        body: JSON.stringify({ grant_type: DEVICE_GRANT, device_code: pin.device_code, client_id: clientId }),
+      });
+      return r.access_token ? { token: r.access_token } : { step: "waiting" };
+    } catch (e) {
+      return { step: e.status ? deviceTokenStep(e.body) : "waiting" };
+    }
+  }
+  try {
+    const r = await httpJson({
+      url: `${API}/oauth/pin/${encodeURIComponent(pin.user_code)}?client_id=${encodeURIComponent(clientId)}`,
+      headers: { "simkl-api-key": clientId },
+    });
+    return r.result === "OK" && r.access_token ? { token: r.access_token } : { step: "waiting" };
+  } catch {
+    return { step: "waiting" }; // transient network errors are normal
+  }
+}
+
+/** Resolves with the token, or null if the code expired, was denied, or `signal.aborted`. */
 export async function waitForPin(clientId, pin, signal) {
   const deadline = Date.now() + (pin.expires_in || 900) * 1000;
-  const every = Math.max(3, pin.interval || 5) * 1000;
+  let every = Math.max(3, pin.interval || 5) * 1000;
   while (Date.now() < deadline && !signal?.aborted) {
     await new Promise((r) => setTimeout(r, every));
     if (signal?.aborted) return null;
-    try {
-      const r = await httpJson({
-        url: `${API}/oauth/pin/${encodeURIComponent(pin.user_code)}?client_id=${encodeURIComponent(clientId)}`,
-        headers: { "simkl-api-key": clientId },
-      });
-      if (r.result === "OK" && r.access_token) return r.access_token;
-    } catch {
-      /* keep polling; transient network errors are normal */
-    }
+    const r = await pollOnce(clientId, pin);
+    if (r.token) return r.token;
+    if (r.step === "slow_down") every += 5000;
+    if (r.step === "stop") return null;
   }
   return null;
 }

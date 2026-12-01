@@ -309,7 +309,7 @@ function Simkl() {
           </form>
           ${pin
             ? html`<div class="pin" role="status"><div class="pin-code">${pin.user_code}</div>
-                <p>Enter this code at <button class="link-btn" onClick=${() => openUrl(pin.verification_url)}>${pin.verification_url}</button>. Waiting for you…</p>
+                <p>Enter this code at <button class="link-btn" onClick=${() => openUrl(pin.open_url || pin.verification_url)}>${pin.verification_url}</button>. Waiting for you…</p>
                 <${Button} onClick=${() => (abort.current?.abort(), setPin(null))}>Cancel</${Button}></div>`
             : null}`
       : html`<div class="group"><${Row} title=${s.user ? `Connected as ${s.user}` : "Connected"} hint=${s.lastSync ? `Last synced ${ago(s.lastSync)}` : "Not synced yet"}>

@@ -81,6 +81,14 @@ test("simkl scrobble bodies", () => {
   expect(S.scrobbleBody({ type: "series", videoId: "tt9" }, 5)).toBeNull();
 });
 
+test("simkl device-flow poll errors", () => {
+  expect(S.deviceTokenStep('{"error":"authorization_pending"}')).toBe("waiting");
+  expect(S.deviceTokenStep('{"error":"slow_down"}')).toBe("slow_down");
+  expect(S.deviceTokenStep('{"error":"expired_token"}')).toBe("stop");
+  expect(S.deviceTokenStep('{"error":"access_denied"}')).toBe("stop");
+  expect(S.deviceTokenStep("<html>bad gateway</html>")).toBe("waiting");
+});
+
 test("room invites round-trip", () => {
   const s = T.inviteString({ server: "ws://192.168.1.5:8787", code: "amber-fox-42", password: "p w" });
   expect(T.parseInvite(s)).toEqual({ server: "ws://192.168.1.5:8787", code: "amber-fox-42", password: "p w" });
