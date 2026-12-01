@@ -561,7 +561,7 @@ function TogetherSettings() {
 function About() {
   return html`<div>
     <h2>About</h2>
-    <p>Aperture 0.1.0 is a native client for Stremio-compatible addons, for Linux desktops and Android. It talks the open addon protocol and is not affiliated with Stremio or Nuvio.</p>
+    <p>Aperture is a native client for Stremio-compatible addons, for Linux desktops and Android. It talks the open addon protocol and is not affiliated with Stremio or Nuvio.</p>
     <p class="muted">${bridge.isAndroid ? "Android shell: Tauri + the system WebView." : "Desktop shell: Tauri + WebKitGTK."} Core (downloads, rooms, networking): Rust. Interface: Preact.</p>
     <p class="muted">${bridge.isDesktop ? (bridge.isAndroid ? "Running in the Android app." : "Running in the desktop app.") : "Running in a browser preview: downloads are simulated and room hosting is unavailable."}</p>
   </div>`;
