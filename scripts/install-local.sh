@@ -30,7 +30,9 @@ cargo build --release --manifest-path src-tauri/Cargo.toml
 cargo build --release -p aperture-core --bin aperture-relay
 
 install -Dm755 target/release/aperture-relay "$PREFIX/bin/aperture-relay"
+# Absolute Exec: desktop sessions often don't have ~/.local/bin on PATH.
 install -Dm644 packaging/aperture.desktop    "$PREFIX/share/applications/aperture.desktop"
+sed -i "s|^Exec=aperture$|Exec=$PREFIX/bin/aperture|; /^Exec=/a TryExec=$PREFIX/bin/aperture" "$PREFIX/share/applications/aperture.desktop"
 install -Dm644 packaging/aperture.svg        "$PREFIX/share/icons/hicolor/scalable/apps/aperture.svg"
 install -Dm644 src-tauri/icons/128x128.png   "$PREFIX/share/icons/hicolor/128x128/apps/aperture.png"
 
