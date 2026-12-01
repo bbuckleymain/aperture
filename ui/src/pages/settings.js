@@ -498,6 +498,17 @@ function Simkl() {
     }
     setBusy(false);
   };
+  const sendLib = async () => {
+    setBusy(true);
+    setErr("");
+    try {
+      const n = await simkl.sendLibrary();
+      setResult(n ? `Added ${n} title${n === 1 ? "" : "s"} to Plan to Watch on Simkl.` : "Simkl already has everything in your library.");
+    } catch (e) {
+      setErr(simkl.isReadOnlyError(e) ? "readonly" : `Couldn't send your library: ${e.message}`);
+    }
+    setBusy(false);
+  };
   const openUrl = (u) => bridge.sys.openUrl(u);
 
   return html`<div>
@@ -526,6 +537,9 @@ function Simkl() {
             <${Switch} checked=${s.autoSync} label="Sync automatically" onChange=${(v) => set("simkl.autoSync", v)} />
           </${Row}>
           <${Row} title="Scrobble while watching" hint="Tells Simkl what you're watching right now, and marks it watched near the end."><${Switch} checked=${s.autoScrobble} label="Scrobble" onChange=${(v) => set("simkl.autoScrobble", v)} /></${Row}>
+          <${Row} title="Library on Simkl" hint="Adding to your library puts a title on Simkl's Plan to Watch, and removing it takes it off. This sends any library titles Simkl doesn't have yet. Titles you've started or finished there are never changed.">
+            <${Button} disabled=${busy} onClick=${sendLib}>Send library</${Button}>
+          </${Row}>
           <${Row} title="Waiting to upload" hint="Changes made offline are kept and sent next time.">${s.pending.length ? `${s.pending.length} change${s.pending.length === 1 ? "" : "s"}` : "Nothing"}</${Row}></div>`}
     ${result ? html`<p class="ok-text" role="status">${result}</p>` : null}
     ${err === "readonly"

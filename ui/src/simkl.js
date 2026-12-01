@@ -132,6 +132,7 @@ export async function saveLogin(clientId, token) {
     s.settings.simkl.clientId = clientId;
     s.settings.simkl.token = token;
   });
+  queueLibrary(); // titles added while disconnected (or read-only) reach Simkl on the next flush
   try {
     const me = await call("/users/settings", { method: "POST", body: {} });
     mutate((s) => (s.settings.simkl.user = me?.user?.name || ""));
@@ -170,9 +171,77 @@ export function queueWatched(add, type, videoId) {
     // A later op for the same thing replaces an earlier one.
     // `at` is when it happened, so a queue flushed later still records the right watch time.
     const next = { ...toOp(add ? "add" : "remove", type, videoId), at: Date.now() };
-    const same = (o) => o.type === next.type && o.id === next.id && o.season === next.season && o.episode === next.episode;
+    const same = (o) => isHistoryOp(o) && o.type === next.type && o.id === next.id && o.season === next.season && o.episode === next.episode;
     s.settings.simkl.pending = [...(q || []).filter((o) => !same(o)), next];
   });
+}
+
+const isHistoryOp = (o) => o.op === "add" || o.op === "remove";
+const isListOp = (o) => o.op === "list" || o.op === "unlist";
+
+// ---- library <-> Simkl lists ----
+// Adding a title to the library puts it on Simkl's Plan to Watch; removing it takes it off again.
+// Both go through the queue, so they survive being offline or a login that can't write yet.
+
+/** Simkl ids for a title id: "tt1" -> {imdb}, "kitsu:12" -> {kitsu: "12"}. Null when Simkl can't know it. */
+export function simklIds(id) {
+  const s = String(id || "");
+  if (/^tt\d+$/.test(s)) return { imdb: s };
+  const m = s.match(/^(kitsu|mal|anilist|anidb|tmdb):(\d+)$/);
+  return m ? { [m[1]]: m[2] } : null;
+}
+
+export function queueListed(on, type, id) {
+  if (!isLinked() || !simklIds(id) || (type !== "movie" && type !== "series")) return;
+  mutate((s) => {
+    const q = s.settings.simkl.pending || [];
+    const same = (o) => isListOp(o) && o.type === type && o.id === id;
+    s.settings.simkl.pending = [...q.filter((o) => !same(o)), { op: on ? "list" : "unlist", type, id, season: null, episode: null, at: Date.now() }];
+  });
+}
+
+/** After connecting: queue every library title, so Simkl gets the ones it's missing. */
+export function queueLibrary() {
+  for (const it of Object.values(getApp().library)) queueListed(true, it.type, it.id);
+}
+
+/** Put every library title Simkl doesn't track on Plan to Watch now. Returns how many were added. */
+export async function sendLibrary() {
+  lastListChange = { added: 0, removed: 0 };
+  queueLibrary();
+  await flushPending();
+  return lastListChange.added;
+}
+
+/** Pure: Simkl's all-items -> "imdb:tt1" / "kitsu:12" -> the title's status there. */
+export function listIndex(data) {
+  const idx = new Map();
+  for (const e of [...(data?.movies || []), ...(data?.shows || []), ...(data?.anime || [])]) {
+    const ids = (e.movie || e.show || e.anime || {}).ids || {};
+    for (const [k, v] of Object.entries(ids)) if (v != null && v !== "") idx.set(`${k}:${v}`, e.status);
+  }
+  return idx;
+}
+const statusOf = (idx, ids) => Object.entries(ids).map(([k, v]) => idx.get(`${k}:${v}`)).find(Boolean) || null;
+
+/**
+ * Pure: the list ops worth sending, given what Simkl already has.
+ * Add only what Simkl doesn't track at all (so a watched show never goes back to Plan to Watch).
+ * Remove only what is still on Plan to Watch: Simkl's only removal also deletes watch history,
+ * so anything started or finished is left alone.
+ */
+export function buildListBodies(ops, idx) {
+  const add = { movies: [], shows: [] };
+  const remove = { movies: [], shows: [] };
+  for (const o of ops) {
+    const ids = simklIds(o.id);
+    if (!ids) continue;
+    const key = o.type === "movie" ? "movies" : "shows";
+    const status = statusOf(idx, ids);
+    if (o.op === "list" && !status) add[key].push({ to: "plantowatch", ids });
+    if (o.op === "unlist" && status === "plantowatch") remove[key].push({ ids });
+  }
+  return { add, remove };
 }
 
 export function buildHistoryBodies(ops) {
@@ -211,6 +280,8 @@ function dropSent(sent) {
 }
 
 let flushing = Promise.resolve();
+/** What the last flush did to Simkl's lists: { added, removed }. */
+export let lastListChange = { added: 0, removed: 0 };
 
 /** Pushes the queue. Calls run one after another so the same ops are never sent twice. */
 export function flushPending() {
@@ -223,22 +294,29 @@ async function flushOnce() {
   if (!isLinked()) return 0;
   const ops = [...(cfg().pending || [])];
   if (!ops.length) return 0;
-  const bodies = buildHistoryBodies(ops);
   const send = async (path, body) => {
     if (body.movies.length || body.shows.length) await call(path, { method: "POST", body });
   };
-  // Each half is dropped as soon as it went through, so a failed remove doesn't resend the adds.
-  await send("/sync/history", bodies.add);
-  dropSent(ops.filter((o) => o.op !== "remove"));
-  await send("/sync/history/remove", bodies.remove);
-  dropSent(ops.filter((o) => o.op === "remove"));
-  return ops.length;
-}
-
-export async function addToWatchlist(meta) {
-  if (!isLinked() || !/^tt\d+/.test(meta.id)) return;
-  const key = meta.type === "movie" ? "movies" : "shows";
-  await call("/sync/add-to-list", { method: "POST", body: { [key]: [{ to: "plantowatch", ids: { imdb: meta.id } }] } });
+  // Watched history first, so a title just finished counts as tracked when the lists are checked.
+  // Each step is dropped as soon as it went through, so a later failure doesn't resend it.
+  const history = ops.filter(isHistoryOp);
+  if (history.length) {
+    const bodies = buildHistoryBodies(history);
+    await send("/sync/history", bodies.add);
+    dropSent(history.filter((o) => o.op === "add"));
+    await send("/sync/history/remove", bodies.remove);
+    dropSent(history.filter((o) => o.op === "remove"));
+  }
+  const lists = ops.filter(isListOp);
+  if (lists.length) {
+    const bodies = buildListBodies(lists, listIndex(await call("/sync/all-items/")));
+    await send("/sync/add-to-list", bodies.add);
+    await send("/sync/history/remove", bodies.remove);
+    dropSent(lists);
+    const n = (b) => b.movies.length + b.shows.length;
+    lastListChange = { added: n(bodies.add), removed: n(bodies.remove) };
+  }
+  return history.length + lists.length;
 }
 
 // ---- pull ----

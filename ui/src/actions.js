@@ -25,7 +25,8 @@ export function addToLibrary(meta) {
   mutate((s) => {
     s.library[key] ||= snapshotItem(meta);
   });
-  simkl.addToWatchlist(meta).catch(() => {});
+  simkl.queueListed(true, meta.type, meta.id);
+  if (simkl.isLinked()) simkl.flushPending().catch(() => {});
 }
 
 export function removeFromLibrary(key) {
@@ -35,16 +36,20 @@ export function removeFromLibrary(key) {
     delete s.library[key];
     s.collections.forEach((c) => (c.items = c.items.filter((k) => k !== key)));
   });
+  if (snap) simkl.queueListed(false, snap.type, snap.id);
+  // Sent after the Undo has had its chance (an undo re-queues the add, which cancels this out).
+  if (simkl.isLinked()) setTimeout(() => simkl.flushPending().catch(() => {}), 8000);
   toast(`Removed ${snap?.name || "title"} from your library`, {
     action: {
       label: "Undo",
       run: () =>
-        mutate((s) => {
+        (mutate((s) => {
           if (snap) s.library[key] = snap;
           s.collections.forEach((c) => {
             if (shelves.includes(c.id) && !c.items.includes(key)) c.items.push(key);
           });
         }),
+        snap && simkl.queueListed(true, snap.type, snap.id)),
     },
   });
 }
