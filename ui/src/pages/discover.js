@@ -46,7 +46,7 @@ export function Discover({ route }) {
 
   useEffect(() => {
     if (state !== "idle" || !sentinel.current) return;
-    const io = new IntersectionObserver((es) => es[0].isIntersecting && load(items.length, false), { rootMargin: "600px" });
+    const io = new IntersectionObserver((es) => es[0].isIntersecting && load(items.length, false), { root: document.getElementById("main"), rootMargin: "600px" });
     io.observe(sentinel.current);
     return () => io.disconnect();
   }, [state, items.length]);
@@ -100,13 +100,15 @@ export function Search({ route }) {
   const token = useRef(0);
 
   useEffect(() => {
-    if (!q) return;
     const my = ++token.current;
+    if (!q) return setRes(null);
     setRes(null);
     searchAll(app.addons, q).then((r) => my === token.current && setRes(r));
   }, [q, app.addons.length]);
 
   const hasSearchable = app.addons.some((a) => catalogsOf(a).some((c) => c.searchable));
+  if (!q)
+    return html`<div class="page"><div class="page-head"><h1>Search</h1></div><${Empty} icon="search" title="Search your addons"><p>Type a title in the search bar above, or press <kbd>/</kbd> to jump to it.</p></${Empty}></div>`;
   return html`<div class="page">
     <div class="page-head"><h1>Results for “${q}”</h1></div>
     ${!hasSearchable ? html`<${Empty} icon="search" title="No searchable addons"><p>None of your addons offer search. Cinemeta does.</p><${Button} onClick=${() => go("#/settings/addons")}>Manage addons</${Button}></${Empty}>` : null}

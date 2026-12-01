@@ -23,11 +23,19 @@ function useMeta(app, type, id) {
   return state;
 }
 
+function engineHint(engine, d, other) {
+  if (engine === "mpv") return "Opens in mpv";
+  if (engine === "external") return "Opens in another player app. It reports back where you stopped if it can.";
+  if (!d.webSafe && !other) return bridge.isAndroid ? "This stream probably needs a player app such as mpv, VLC or MX Player" : "This stream probably needs mpv: sudo dnf install mpv";
+  return "Plays in Aperture";
+}
+
 const QUALITIES = ["2160p", "1440p", "1080p", "720p", "480p"];
 
 function StreamPanel({ meta, video, auto, onClose, onManual }) {
   const app = useApp();
-  const { mpv } = useLive();
+  const { mpv, external } = useLive();
+  const other = mpv ? "mpv" : external ? "another app" : null;
   const [groups, setGroups] = useState({});
   const [pending, setPending] = useState(0);
   const [only, setOnly] = useState("");
@@ -131,9 +139,9 @@ function StreamPanel({ meta, video, auto, onClose, onManual }) {
             <span class="stream-meta"><b>${d.size ? bytes(d.size) : ""}</b><span>${d.provider}</span></span>
           </button>
           <span class="stream-actions">
-            <span class=${"engine" + (engine !== "mpv" && !d.webSafe && !mpv ? " warn" : "")} title=${engine === "mpv" ? "Opens in mpv" : !d.webSafe && !mpv ? "This stream probably needs mpv: sudo dnf install mpv" : "Plays in Aperture"}>${engine === "mpv" ? "mpv" : !d.webSafe && !mpv ? "needs mpv" : "built-in"}</span>
+            <span class=${"engine" + (engine === "builtin" && !d.webSafe && !other ? " warn" : "")} title=${engineHint(engine, d, other)}>${engine === "mpv" ? "mpv" : engine === "external" ? "other app" : !d.webSafe && !other ? (bridge.isAndroid ? "needs a player app" : "needs mpv") : "built-in"}</span>
             ${!d.isHls ? html`<${IconButton} icon="download" label="Download" onClick=${() => download(s)} />` : null}
-            ${mpv ? html`<${IconButton} icon="external" label=${engine === "mpv" ? "Play in the built-in player" : "Play in mpv"} onClick=${() => play(s, engine === "mpv" ? "builtin" : "mpv")} />` : null}
+            ${other ? html`<${IconButton} icon="external" label=${engine !== "builtin" ? "Play in the built-in player" : mpv ? "Play in mpv" : "Play in another app"} onClick=${() => play(s, engine !== "builtin" ? "builtin" : "mpv")} />` : null}
           </span>
         </li>`;
       })}
@@ -249,14 +257,16 @@ export function Detail({ type, id, route }) {
           <div class="actions">
             <${Button} variant="primary" icon="play" onClick=${() => openFor(isSeries ? nextVideo() : { id })}>${playLabel}</${Button}>
             <${Button} icon="list" onClick=${() => openFor(isSeries ? nextVideo() : { id }, false)}>Choose stream</${Button}>
-            <label class="select-wrap quality" title="The quality Play aims for"><span class="sr">Quality</span>
-              <select value=${pp.quality} onChange=${(e) => mutate((s) => (s.settings.player.quality = e.target.value))}>
-                ${QUALITY_OPTIONS.map((o) => html`<option value=${o.value}>${o.value === "auto" ? "Quality: best" : "Quality: " + o.label}</option>`)}
-              </select></label>
-            <${Button} icon=${saved ? "bookmarkFill" : "bookmark"} aria-pressed=${saved} onClick=${() => A.toggleLibrary(toMeta)}>${saved ? "In library" : "Add to library"}</${Button}>
-            <${Button} icon="folder" aria-haspopup="dialog" onClick=${(e) => openShelfMenu(e, toMeta)}>${shelfCount ? `On ${shelfCount} shelf${shelfCount > 1 ? "ves" : ""}` : "Shelve"}</${Button}>
-            ${!isSeries ? html`<${Button} icon=${moviePlayed ? "eyeOff" : "eye"} onClick=${() => A.setWatched(type, id, !moviePlayed)}>${moviePlayed ? "Mark unwatched" : "Mark watched"}</${Button}>` : null}
-            ${room?.status !== "connected" ? html`<${Button} icon="users" onClick=${() => go("#/together")}>Watch together</${Button}>` : null}
+            <div class="actions-more">
+              <label class="select-wrap quality" title="The quality Play aims for"><span class="sr">Quality</span>
+                <select value=${pp.quality} onChange=${(e) => mutate((s) => (s.settings.player.quality = e.target.value))}>
+                  ${QUALITY_OPTIONS.map((o) => html`<option value=${o.value}>${o.value === "auto" ? "Quality: best" : "Quality: " + o.label}</option>`)}
+                </select></label>
+              <${Button} icon=${saved ? "bookmarkFill" : "bookmark"} aria-pressed=${saved} onClick=${() => A.toggleLibrary(toMeta)}>${saved ? "In library" : "Add to library"}</${Button}>
+              <${Button} icon="folder" aria-haspopup="dialog" onClick=${(e) => openShelfMenu(e, toMeta)}>${shelfCount ? `On ${shelfCount} shelf${shelfCount > 1 ? "ves" : ""}` : "Shelve"}</${Button}>
+              ${!isSeries ? html`<${Button} icon=${moviePlayed ? "eyeOff" : "eye"} onClick=${() => A.setWatched(type, id, !moviePlayed)}>${moviePlayed ? "Mark unwatched" : "Mark watched"}</${Button}>` : null}
+              ${room?.status !== "connected" ? html`<${Button} icon="users" onClick=${() => go("#/together")}>Watch together</${Button}>` : null}
+            </div>
           </div>
           ${cast.length ? html`<p class="cast"><span class="muted">Cast</span> ${cast.join(", ")}</p>` : null}
         </div>

@@ -8,13 +8,13 @@ import * as bridge from "../bridge.js";
 import { onExit } from "../lifecycle.js";
 import * as together from "../together.js";
 import { createTracker, mediaToast } from "../tracker.js";
-import { followMedia, playNext, titleOf } from "../session.js";
+import { followMedia, playNext, titleOf, play as playSession } from "../session.js";
 import * as A from "../actions.js";
 import { go, back } from "../router.js";
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
-function ChatPanel({ room, onClose }) {
+export function ChatPanel({ room, onClose }) {
   const [text, setText] = useState("");
   const list = useRef();
   useEffect(() => {
@@ -33,7 +33,8 @@ function ChatPanel({ room, onClose }) {
 }
 
 export function Player() {
-  const { playing: info, room, mpv } = useLive();
+  const { playing: info, room, mpv, external } = useLive();
+  const other = mpv ? "mpv" : external ? "another app" : null; // what "open elsewhere" means on this device
   const videoRef = useRef();
   const barRef = useRef();
   const hlsRef = useRef(null);
@@ -61,12 +62,30 @@ export function Player() {
   const [hover, setHover] = useState(null);
   const [ended, setEnded] = useState(false);
   const [nextBusy, setNextBusy] = useState(false);
+  const [flash, setFlash] = useState(null); // double-tap seek feedback: { side, secs, n }
+  const ptype = useRef("mouse"); // "touch" while the last input was a finger
+  const shownAtDown = useRef(true);
+  const lastTap = useRef({ t: 0, side: 0, timer: 0, secs: 0 });
+  const flashTimer = useRef(0);
 
   useEffect(() => {
     if (!info) go("#/home");
   }, [info]);
 
   const v = () => videoRef.current;
+
+  // On a phone the picture owns the screen: landscape, no system bars, screen stays on.
+  useEffect(() => {
+    if (!bridge.isAndroid) return;
+    bridge.sys.fullscreen(true).then(() => setFs(true)).catch(() => {});
+    bridge.sys.keepAwake(true);
+    const onHide = () => document.visibilityState === "hidden" && v()?.pause();
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      bridge.sys.keepAwake(false);
+    };
+  }, []);
 
   // One tracker per title: progress, Simkl, rooms.
   useEffect(() => {
@@ -197,8 +216,12 @@ export function Player() {
     setNextBusy(false);
   };
 
+  // Count only messages that arrive while the player is open and the chat is closed.
+  const seenChat = useRef(room?.chat?.length || 0);
   useEffect(() => {
-    if (!chatOpen && room?.chat?.length) setUnread((n) => n + 1);
+    const n = room?.chat?.length || 0;
+    if (!chatOpen && n > seenChat.current) setUnread((u) => u + n - seenChat.current);
+    seenChat.current = n;
   }, [room?.chat?.length]);
   useEffect(() => {
     if (chatOpen) setUnread(0);
@@ -214,14 +237,51 @@ export function Player() {
     await bridge.sys.fullscreen(!fs);
     setFs(!fs);
   };
-  const exit = () => (fs ? toggleFs() : back());
-  const openMpv = async () => {
+  // On Android the full screen is the player, so Back always leaves it.
+  const exit = () => (fs && !bridge.isAndroid ? toggleFs() : back());
+  const openOther = async () => {
+    const at = v().currentTime;
     v().pause();
+    if (!mpv) {
+      // Leave first so this player's tracker closes out before the other app's starts.
+      back();
+      setTimeout(() => playSession({ ...info, resumeAt: at }, { engine: "external", announce: false }), 250);
+      return;
+    }
     try {
-      await bridge.mpv.play({ url: info.stream.url, title: titleOf(info), start: v().currentTime });
+      await bridge.mpv.play({ url: info.stream.url, title: titleOf(info), start: at });
     } catch (e) {
       toast(e.message, { kind: "error" });
     }
+  };
+
+  // Touch: tap shows or hides the controls; double-tap on a side seeks, in the middle it pauses.
+  // (A mouse keeps click-to-pause.)
+  const shownRef = useRef(true);
+  shownRef.current = show;
+  const onVideoClick = (e) => {
+    if (ptype.current !== "touch") return toggle();
+    const L = lastTap.current;
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width;
+    const side = x < 0.35 ? -1 : x > 0.65 ? 1 : 0;
+    const now = Date.now();
+    if (now - L.t < 320 && L.side === side) {
+      clearTimeout(L.timer);
+      L.t = 0;
+      if (side === 0) return toggle();
+      L.secs = flash && flash.side === side ? L.secs + 10 : 10;
+      seekBy(side * 10);
+      setFlash({ side, secs: L.secs, n: now });
+      clearTimeout(flashTimer.current);
+      flashTimer.current = setTimeout(() => ((L.secs = 0), setFlash(null)), 700);
+      return;
+    }
+    L.t = now;
+    L.side = side;
+    const wasShown = shownAtDown.current;
+    clearTimeout(L.timer);
+    L.timer = setTimeout(() => (wasShown ? setShow(false) : wake()), 320);
   };
 
   // Keyboard actions never animate.
@@ -247,6 +307,14 @@ export function Player() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
+
+  // An open menu closes on a press anywhere outside the menus and their buttons.
+  useEffect(() => {
+    if (!menu) return;
+    const down = (e) => !e.target.closest?.(".menu-anchor") && setMenu(null);
+    window.addEventListener("pointerdown", down, true);
+    return () => window.removeEventListener("pointerdown", down, true);
+  }, [menu]);
 
   const wake = () => {
     setShow(true);
@@ -290,16 +358,16 @@ export function Player() {
   const playedPct = dur ? (t / dur) * 100 : 0;
   const bufPct = dur ? (buffered / dur) * 100 : 0;
 
-  return html`<div class=${"player" + (show || menu ? "" : " idle") + (chatOpen ? " with-chat" : "")} onMouseMove=${wake}>
+  return html`<div class=${"player" + (show || menu ? "" : " idle") + (chatOpen ? " with-chat" : "")} onMouseMove=${() => ptype.current !== "touch" && wake()}>
     <div class="stage">
-      <video ref=${videoRef} playsinline preload="auto" onClick=${toggle} onDblClick=${toggleFs}
+      <video ref=${videoRef} playsinline preload="auto" onPointerDown=${(e) => ((ptype.current = e.pointerType), (shownAtDown.current = shownRef.current))} onClick=${onVideoClick} onDblClick=${() => ptype.current !== "touch" && toggleFs()}
         onTimeUpdate=${(e) => (setT(e.target.currentTime), e.target.buffered.length && setBuffered(e.target.buffered.end(e.target.buffered.length - 1)), feed())}
         onPlay=${() => (setPaused(false), setWaiting(false), feed())} onPause=${() => (setPaused(true), feed())} onEnded=${onEnded}
         onSeeked=${feed} onRateChange=${(e) => (setRate(e.target.playbackRate), feed())}
         onLoadedMetadata=${(e) => setDur(e.target.duration)} onDurationChange=${(e) => setDur(e.target.duration)}
         onWaiting=${() => setWaiting(true)} onPlaying=${() => setWaiting(false)} onCanPlay=${() => setWaiting(false)}
         onVolumeChange=${(e) => (setVol(e.target.volume), setMuted(e.target.muted))}
-        onError=${(e) => setErr(e.target.error?.message || "The built-in player couldn't decode this stream. It probably uses a codec WebKit doesn't include.")} />
+        onError=${(e) => setErr(e.target.error?.message || "The built-in player couldn't decode this stream. It probably uses a codec this player doesn't include.")} />
 
       <div class="p-top">
         <${IconButton} icon="back" label="Back" onClick=${exit} />
@@ -307,11 +375,12 @@ export function Player() {
         ${connected ? html`<span class="live-chip"><${Icon} name="users" size=${14} /> ${room.peers.length}</span>` : null}
       </div>
 
+      ${flash ? html`<div class=${"p-flash " + (flash.side < 0 ? "left" : "right")} key=${flash.n} aria-hidden="true"><${Icon} name=${flash.side < 0 ? "rewind" : "forward"} size=${28} /><span>${flash.secs} seconds</span></div>` : null}
       ${waiting && !err ? html`<div class="p-spinner" role="status" aria-label="Buffering"></div>` : null}
       ${err
         ? html`<div class="p-error" role="alert"><h2>Can't play this in the built-in player</h2><p>${err}</p>
             <div class="row"><${Button} variant="primary" onClick=${back}>Pick another stream</${Button}>
-            ${mpv ? html`<${Button} icon="external" onClick=${openMpv}>Open in mpv</${Button}>` : html`<span class="muted small">mpv plays almost anything: <code>sudo dnf install mpv</code></span>`}</div></div>`
+            ${other ? html`<${Button} icon="external" onClick=${openOther}>${mpv ? "Open in mpv" : "Open in another app"}</${Button}>` : bridge.isAndroid ? html`<span class="muted small">A player app such as mpv, VLC or MX Player plays almost anything.</span>` : html`<span class="muted small">mpv plays almost anything: <code>sudo dnf install mpv</code></span>`}</div></div>`
         : null}
       ${ended && info.type === "series"
         ? html`<div class="p-next"><p>Finished ${titleOf(info)}</p><div class="row"><${Button} variant="primary" icon="next" disabled=${nextBusy} onClick=${next}>${nextBusy ? "Finding next…" : "Next episode"}</${Button}><${Button} onClick=${back}>Back</${Button}></div></div>`
@@ -326,8 +395,8 @@ export function Player() {
         </div>
         <div class="p-row">
           <${IconButton} icon=${paused ? "play" : "pause"} label=${paused ? "Play" : "Pause"} size=${22} onClick=${toggle} />
-          <${IconButton} icon="rewind" label="Back 10 seconds" onClick=${() => seekBy(-10)} />
-          <${IconButton} icon="forward" label="Forward 10 seconds" onClick=${() => seekBy(10)} />
+          <${IconButton} icon="rewind" class="p-skip" label="Back 10 seconds" onClick=${() => seekBy(-10)} />
+          <${IconButton} icon="forward" class="p-skip" label="Forward 10 seconds" onClick=${() => seekBy(10)} />
           <div class="vol">
             <${IconButton} icon=${muted || vol === 0 ? "volumeX" : "volume"} label=${muted ? "Unmute" : "Mute"} onClick=${() => (v().muted = !v().muted)} />
             <input type="range" min="0" max="1" step="0.02" value=${muted ? 0 : vol} aria-label="Volume" onInput=${(e) => setVolume(+e.target.value)} />
@@ -347,7 +416,7 @@ export function Player() {
             <${IconButton} icon="gauge" label="Speed" aria-haspopup="menu" onClick=${() => setMenu(menu === "speed" ? null : "speed")} />
             ${menu === "speed" ? html`<div class="p-menu narrow" role="menu">${SPEEDS.map((s) => html`<button role="menuitemradio" aria-checked=${rate === s} key=${s} onClick=${() => ((v().playbackRate = s), setMenu(null))}>${s}×</button>`)}</div>` : null}
           </div>
-          ${mpv ? html`<${IconButton} icon="external" label="Open in mpv" onClick=${openMpv} />` : null}
+          ${other ? html`<${IconButton} icon="external" label=${mpv ? "Open in mpv" : "Open in another app"} class="p-other" onClick=${openOther} />` : null}
           ${connected ? html`<span class="badge-wrap"><${IconButton} icon="message" label="Room chat" class=${chatOpen ? "on" : ""} onClick=${() => setChatOpen(!chatOpen)} />${unread && !chatOpen ? html`<i class="dot"></i>` : null}</span>` : null}
           <${IconButton} icon=${fs ? "minimize" : "maximize"} label=${fs ? "Exit full screen (F)" : "Full screen (F)"} onClick=${toggleFs} />
         </div>

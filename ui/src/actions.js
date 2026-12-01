@@ -98,9 +98,16 @@ export function updateCollection(id, patch) {
 export function deleteCollection(id) {
   const col = getApp().collections.find((c) => c.id === id);
   const index = getApp().collections.findIndex((c) => c.id === id);
+  if (!col) return;
   mutate((s) => (s.collections = s.collections.filter((c) => c.id !== id)));
-  toast(`Deleted shelf “${col?.name}”. Its titles stay in your library.`, {
-    action: { label: "Undo", run: () => mutate((s) => s.collections.splice(index, 0, col)) },
+  toast(`Deleted shelf “${col.name}”. Its titles stay in your library.`, {
+    action: {
+      label: "Undo",
+      run: () =>
+        mutate((s) => {
+          if (!s.collections.some((c) => c.id === id)) s.collections.splice(index, 0, col);
+        }),
+    },
   });
 }
 

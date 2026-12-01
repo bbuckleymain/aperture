@@ -7,11 +7,15 @@ export function normalizeUrl(input) {
   let u = input.trim().replace(/^stremio:\/\//i, "https://");
   if (!/^https?:\/\//i.test(u)) u = "https://" + u;
   u = u.split("#")[0];
-  if (!/\/manifest\.json(\?.*)?$/.test(u)) u = u.replace(/\/+$/, "") + "/manifest.json";
-  return u;
+  // Keep a query (some addons put their token there) after the path, not inside it.
+  const qi = u.indexOf("?");
+  const query = qi >= 0 ? u.slice(qi) : "";
+  let path = (qi >= 0 ? u.slice(0, qi) : u).replace(/\/+$/, "");
+  if (!/\/manifest\.json$/i.test(path)) path += "/manifest.json";
+  return path + query;
 }
 
-export const baseOf = (manifestUrl) => manifestUrl.replace(/\/manifest\.json.*$/, "");
+export const baseOf = (manifestUrl) => manifestUrl.replace(/\/manifest\.json.*$/i, "");
 
 const cache = new Map();
 async function getJson(url, ttl = 5 * 60_000) {

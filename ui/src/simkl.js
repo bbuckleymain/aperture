@@ -150,9 +150,10 @@ export function queueWatched(add, type, videoId) {
   mutate((s) => {
     const q = s.settings.simkl.pending;
     // A later op for the same thing replaces an earlier one.
-    const next = toOp(add ? "add" : "remove", type, videoId);
+    // `at` is when it happened, so a queue flushed later still records the right watch time.
+    const next = { ...toOp(add ? "add" : "remove", type, videoId), at: Date.now() };
     const same = (o) => o.type === next.type && o.id === next.id && o.season === next.season && o.episode === next.episode;
-    s.settings.simkl.pending = [...q.filter((o) => !same(o)), next];
+    s.settings.simkl.pending = [...(q || []).filter((o) => !same(o)), next];
   });
 }
 
@@ -161,13 +162,15 @@ export function buildHistoryBodies(ops) {
   const shows = { add: new Map(), remove: new Map() };
   for (const o of ops) {
     const b = bodies[o.op];
-    if (o.type === "movie") b.movies.push({ ids: { imdb: o.id } });
+    if (!b) continue;
+    const when = o.op === "add" && o.at ? { watched_at: new Date(o.at).toISOString() } : {};
+    if (o.type === "movie") b.movies.push({ ...when, ids: { imdb: o.id } });
     else if (o.season != null) {
       const m = shows[o.op];
       if (!m.has(o.id)) m.set(o.id, new Map());
       const seasons = m.get(o.id);
       if (!seasons.has(o.season)) seasons.set(o.season, []);
-      seasons.get(o.season).push({ number: o.episode });
+      seasons.get(o.season).push({ number: o.episode, ...when });
     }
   }
   for (const op of ["add", "remove"]) {
@@ -181,17 +184,36 @@ export function buildHistoryBodies(ops) {
   return bodies;
 }
 
-export async function flushPending() {
+const sameOp = (a, b) => a.op === b.op && a.type === b.type && a.id === b.id && a.season === b.season && a.episode === b.episode;
+
+// Drop exactly the ops that were sent. Anything queued meanwhile stays, even if it replaced one of them.
+function dropSent(sent) {
+  if (!sent.length) return;
+  mutate((s) => (s.settings.simkl.pending = (s.settings.simkl.pending || []).filter((o) => !sent.some((x) => sameOp(x, o)))));
+}
+
+let flushing = Promise.resolve();
+
+/** Pushes the queue. Calls run one after another so the same ops are never sent twice. */
+export function flushPending() {
+  const run = flushing.catch(() => {}).then(flushOnce);
+  flushing = run;
+  return run;
+}
+
+async function flushOnce() {
   if (!isLinked()) return 0;
-  const ops = [...cfg().pending];
+  const ops = [...(cfg().pending || [])];
   if (!ops.length) return 0;
   const bodies = buildHistoryBodies(ops);
   const send = async (path, body) => {
     if (body.movies.length || body.shows.length) await call(path, { method: "POST", body });
   };
+  // Each half is dropped as soon as it went through, so a failed remove doesn't resend the adds.
   await send("/sync/history", bodies.add);
+  dropSent(ops.filter((o) => o.op !== "remove"));
   await send("/sync/history/remove", bodies.remove);
-  mutate((s) => (s.settings.simkl.pending = s.settings.simkl.pending.slice(ops.length)));
+  dropSent(ops.filter((o) => o.op === "remove"));
   return ops.length;
 }
 
@@ -208,6 +230,7 @@ const posterUrl = (p) => (p ? `https://simkl.in/posters/${p}_m.jpg` : "");
 /** Returns a summary; merges into local state without deleting anything local. */
 export async function pull() {
   const first = !cfg().lastSync;
+  const startedAt = Date.now(); // anything that changes on Simkl while this runs is picked up next time
   const q = new URLSearchParams({ episode_watched_at: "yes", extended: "full" });
   if (!first) q.set("date_from", new Date(cfg().lastSync - 60_000).toISOString());
   const data = await call(`/sync/all-items/?${q}`);
@@ -236,6 +259,7 @@ export async function pull() {
         const k = `movie:${imdb}`;
         if (!s.watched[k]) {
           s.watched[k] = stamp(entry.last_watched_at);
+          dropStaleProgress(s, k);
           summary.movies++;
         }
       } else if (entry.status === "plantowatch") {
@@ -260,6 +284,7 @@ export async function pull() {
           const k = `series:${imdb}:${season.number}:${ep.number}`;
           if (!s.watched[k]) {
             s.watched[k] = stamp(ep.watched_at);
+            dropStaleProgress(s, k);
             summary.episodes++;
           }
         }
@@ -274,9 +299,14 @@ export async function pull() {
         }
       }
     }
-    s.settings.simkl.lastSync = Date.now();
+    s.settings.simkl.lastSync = startedAt;
   });
   return summary;
+}
+
+// Watched elsewhere after the last local position: it shouldn't stay in Continue watching.
+function dropStaleProgress(s, k) {
+  if (s.progress[k] && !(s.progress[k].t > s.watched[k])) delete s.progress[k];
 }
 
 export async function syncNow() {

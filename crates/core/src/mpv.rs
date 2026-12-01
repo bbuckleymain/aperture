@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -74,7 +75,9 @@ pub struct PlayOptions {
 
 /// Language lists go straight into an mpv option, so keep only letters, commas and dashes.
 fn safe_langs(s: &str) -> String {
-    s.chars().filter(|c| c.is_ascii_alphabetic() || *c == ',' || *c == '-').collect()
+    s.chars()
+        .filter(|c| c.is_ascii_alphabetic() || *c == ',' || *c == '-')
+        .collect()
 }
 
 #[derive(Default)]
@@ -212,6 +215,9 @@ pub async fn connect(socket: &Path, wait: Duration, sink: EventSink) -> Result<M
     tokio::spawn(async move {
         let mut lines = BufReader::new(read_half).lines();
         let mut last_emit = Instant::now() - Duration::from_secs(1);
+        // An mpv that outlives a session (the one inside the window) can still report the end of
+        // the previous file to a fresh connection. Only files started after we connected count.
+        let mut started = false;
         while let Ok(Some(line)) = lines.next_line().await {
             let Ok(v) = serde_json::from_str::<Value>(&line) else {
                 continue;
@@ -256,6 +262,8 @@ pub async fn connect(socket: &Path, wait: Duration, sink: EventSink) -> Result<M
                         sink(snapshot);
                     }
                 }
+                Some("start-file") => started = true,
+                Some("end-file") if !started => {}
                 Some("end-file") => {
                     let reason = v
                         .get("reason")
@@ -273,9 +281,35 @@ pub async fn connect(socket: &Path, wait: Duration, sink: EventSink) -> Result<M
     Ok(handle)
 }
 
+/// Where the IPC socket goes. Anyone who can connect to it can make mpv run
+/// commands, so prefer the per-user runtime directory over the shared /tmp.
+fn socket_dir() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|d| d.is_absolute() && d.is_dir())
+        .unwrap_or_else(std::env::temp_dir)
+}
+
+/// A fresh, private IPC socket path. `tag` only makes it recognisable.
+pub fn new_socket_path(tag: &str) -> PathBuf {
+    socket_dir().join(format!("aperture-mpv-{tag}-{}.sock", uuid::Uuid::new_v4()))
+}
+
+/// Both the socket closing and the process exiting report `Closed`; pass on only the first.
+fn closed_once(sink: EventSink) -> EventSink {
+    let closed = AtomicBool::new(false);
+    Arc::new(move |ev| {
+        if matches!(ev, MpvEvent::Closed) && closed.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        sink(ev)
+    })
+}
+
 /// Start mpv with an IPC socket and connect to it.
 pub async fn play(opts: PlayOptions, sink: EventSink) -> Result<MpvHandle, String> {
-    let socket = std::env::temp_dir().join(format!("aperture-mpv-{}.sock", uuid::Uuid::new_v4()));
+    let sink = closed_once(sink);
+    let socket = socket_dir().join(format!("aperture-mpv-{}.sock", uuid::Uuid::new_v4()));
     let mut cmd = tokio::process::Command::new("mpv");
     cmd.arg("--no-terminal")
         .arg("--force-window=immediate")
@@ -322,6 +356,7 @@ pub async fn play(opts: PlayOptions, sink: EventSink) -> Result<MpvHandle, Strin
         Ok(h) => h,
         Err(e) => {
             let _ = child.kill().await;
+            let _ = std::fs::remove_file(&socket);
             return Err(e);
         }
     };
@@ -342,6 +377,27 @@ mod tests {
         assert_eq!(safe_langs("eng,en"), "eng,en");
         assert_eq!(safe_langs("eng --script=evil"), "eng--scriptevil"); // one harmless value, never a new option
         assert_eq!(safe_langs("pt-BR,por"), "pt-BR,por");
+    }
+
+    #[test]
+    fn closed_is_reported_once() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let s2 = seen.clone();
+        let sink = closed_once(Arc::new(move |ev| s2.lock().unwrap().push(ev)));
+        sink(MpvEvent::End {
+            reason: "eof".into(),
+        });
+        sink(MpvEvent::Closed);
+        sink(MpvEvent::Closed);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![
+                MpvEvent::End {
+                    reason: "eof".into()
+                },
+                MpvEvent::Closed
+            ]
+        );
     }
 
     #[test]

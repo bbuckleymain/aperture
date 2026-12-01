@@ -34,7 +34,13 @@ That builds the UI, compiles the Tauri shell in release mode, and installs `aper
 
 mpv comes from RPM Fusion on Fedora: `sudo dnf install mpv` (enable RPM Fusion first if you haven't).
 
+**mpv inside the window.** With libmpv installed (`sudo dnf install mpv-libs`), mpv draws inside Aperture under its own controls instead of opening a separate window, the way Stremio's desktop shell does it (libmpv render API on a GL surface under the transparent web view). Toggle it in **Settings → Playback**. Without libmpv, mpv keeps its own window. No-sudo setups can drop `libmpv.so.2` into `~/.local/share/aperture/libmpv/`.
+
 If the window is blank on some Nvidia or Wayland setups: `WEBKIT_DISABLE_DMABUF_RENDERER=1 aperture`.
+
+## Account and sync
+
+Optional. Run your own tiny sync server on Cloudflare (free, nothing of yours needs to stay on) and Aperture keeps progress, library and addons in step across devices, end-to-end encrypted. Setup is in [`server/README.md`](server/README.md); then **Settings → Account**.
 
 ## First run
 

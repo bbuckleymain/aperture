@@ -7,6 +7,11 @@ import * as together from "./together.js";
 
 export const WATCHED_AT = 0.92;
 
+/** Connected, and allowed to steer the room (a host-only room rejects guests with an error toast). */
+export function canSteerRoom(room = live.get().room) {
+  return room?.status === "connected" && (!room.hostOnly || room.host === room.me);
+}
+
 export function progressMeta(info) {
   return {
     type: info.type, id: info.id, videoId: info.videoId, name: info.name, poster: info.poster, background: info.background,
@@ -28,10 +33,17 @@ export function createTracker(info, ctl, { onMedia } = {}) {
   let lastSave = 0;
   let suppressUntil = 0;
 
-  const inRoom = () => live.get().room?.status === "connected";
   const pct = () => (snap.dur ? (snap.pos / snap.dur) * 100 : 0);
   const sendRoom = (paused, pos, speed) => {
-    if (inRoom() && performance.now() > suppressUntil) together.sendState(!paused, pos, speed);
+    if (canSteerRoom() && performance.now() > suppressUntil) together.sendState(!paused, pos, speed);
+  };
+  // Engine calls return promises (mpv over IPC) that reject when the player is gone.
+  const steer = (method, v) => {
+    try {
+      Promise.resolve(ctl[method](v)).catch(() => {});
+    } catch {
+      /* the engine is gone */
+    }
   };
 
   function update({ pos, dur, paused, speed = 1, seeking = false }) {
@@ -67,10 +79,16 @@ export function createTracker(info, ctl, { onMedia } = {}) {
   const offState = together.onState((m) => {
     const rtt = (live.get().room?.rtt || 0) / 2;
     const target = m.pos + (m.playing ? (((m.age_ms || 0) + rtt) / 1000) * m.rate : 0);
-    suppressUntil = performance.now() + 900;
-    if (Math.abs(snap.pos - target) > 0.7) ctl.seek(target);
-    if (m.rate !== last.speed) ctl.speed(m.rate);
-    ctl.pause(!m.playing);
+    const now = performance.now();
+    suppressUntil = now + 900;
+    if (Math.abs(snap.pos - target) > 0.7) {
+      steer("seek", target);
+      // Our own seek must not look like the viewer's when the engine reports it (possibly after
+      // suppressUntil): that would bounce the room's position straight back to it.
+      if (last.pos != null) last = { ...last, pos: target, at: now };
+    }
+    if (m.rate !== last.speed) steer("speed", m.rate);
+    steer("pause", !m.playing);
   });
   const offMedia = together.onMedia((m, who) => onMedia?.(m.media, who));
   // The host nudges everyone back together every few seconds.
@@ -110,8 +128,7 @@ export function createTracker(info, ctl, { onMedia } = {}) {
 }
 
 export function announceMedia(info) {
-  const room = live.get().room;
-  if (room?.status !== "connected") return;
+  if (!canSteerRoom()) return;
   together.sendMedia({ type: info.type, id: info.id, videoId: info.videoId, name: info.name, poster: info.poster, season: info.season, episode: info.episode, url: info.stream.url });
 }
 

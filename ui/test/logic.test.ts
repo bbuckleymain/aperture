@@ -58,7 +58,10 @@ test("SRT converts to WebVTT", () => {
 test("video ids parse", () => {
   expect(U.parseVideoId("tt0944947:2:4")).toEqual({ id: "tt0944947", season: 2, episode: 4 });
   expect(U.parseVideoId("tt1375666")).toEqual({ id: "tt1375666", season: null, episode: null });
-  expect(U.parseVideoId("kitsu:42:7")).toEqual({ id: "kitsu", season: 42, episode: 7 });
+  // kitsu-style ids are prefix:id:episode, not id:season:episode
+  expect(U.parseVideoId("kitsu:42:7")).toEqual({ id: "kitsu:42", season: null, episode: 7 });
+  expect(U.parseVideoId("tmdb:1399:2:5")).toEqual({ id: "tmdb:1399", season: 2, episode: 5 });
+  expect(U.parseVideoId("kitsu:42")).toEqual({ id: "kitsu:42", season: null, episode: null });
 });
 
 test("simkl history bodies group episodes by show and season", () => {

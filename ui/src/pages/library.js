@@ -1,14 +1,14 @@
 import { useMemo, useState } from "preact/hooks";
 import { html } from "../util.js";
 import { useApp } from "../store.js";
-import { Button, Empty, IconButton, PosterCard, Segmented, Switch, hueVar } from "../components.js";
+import { Button, Empty, IconButton, PosterCard, Segmented, Switch, Tile, hueVar } from "../components.js";
 import * as A from "../actions.js";
 import { go, href } from "../router.js";
 
 function sortItems(items, sort) {
   const a = items.slice();
   if (sort === "name") a.sort((x, y) => x.name.localeCompare(y.name));
-  else if (sort === "year") a.sort((x, y) => String(y.year).localeCompare(String(x.year)));
+  else if (sort === "year") a.sort((x, y) => (parseInt(y.year) || 0) - (parseInt(x.year) || 0));
   else if (sort === "recent") a.sort((x, y) => (y.addedAt || 0) - (x.addedAt || 0));
   return a;
 }
@@ -29,7 +29,7 @@ export function Library() {
     <div class="page-head"><h1>Library</h1><span class="muted">${entries.length} title${entries.length === 1 ? "" : "s"}</span></div>
 
     <div class="shelf-index" aria-label="Your shelves">
-      ${app.collections.map((c) => html`<a class="index-tab" key=${c.id} style=${{ "--tab": hueVar(c.color) }} href=${href("shelf", c.id)}><span class="tab-chip"></span><span>${c.name}</span><b>${c.items.length}</b></a>`)}
+      ${app.collections.map((c) => html`<a class="index-tab" key=${c.id} href=${href("shelf", c.id)}><${Tile} name=${c.name} hue=${c.color} size=${22} /><span>${c.name}</span><b>${c.items.length}</b></a>`)}
       ${app.collections.length === 0 ? html`<span class="muted small">No shelves yet. Use the + beside Shelves in the sidebar.</span>` : null}
     </div>
 
@@ -65,7 +65,7 @@ export function Shelf({ id }) {
     setName(null);
   };
 
-  return html`<div class="page shelf-page" style=${{ "--tab": hueVar(col.color) }}>
+  return html`<div class="page shelf-page">
     <h1 class="sr">${col.name}</h1>
     <header class="shelf-hero">
       <div class="shelf-hero-tab">

@@ -135,11 +135,18 @@ export const uid = () => Math.random().toString(36).slice(2, 10);
 
 export const itemKey = (m) => `${m.type}:${m.id}`;
 
-/** "tt123:1:2" -> {id:"tt123", season:1, episode:2} */
+/**
+ * "tt123:1:2" -> {id:"tt123", season:1, episode:2}.
+ * "kitsu:123:4" is prefix:id:episode (no season): -> {id:"kitsu:123", season:null, episode:4}.
+ */
 export function parseVideoId(videoId) {
-  const p = String(videoId).split(":");
+  const str = String(videoId);
+  const p = str.split(":");
+  if (p.length === 3 && /^[a-z_-]+$/i.test(p[0]) && /^\d+$/.test(p[2])) {
+    return { id: `${p[0]}:${p[1]}`, season: null, episode: +p[2] };
+  }
   if (p.length >= 3 && /^\d+$/.test(p[p.length - 1]) && /^\d+$/.test(p[p.length - 2])) {
     return { id: p.slice(0, -2).join(":"), season: +p[p.length - 2], episode: +p[p.length - 1] };
   }
-  return { id: videoId, season: null, episode: null };
+  return { id: str, season: null, episode: null };
 }

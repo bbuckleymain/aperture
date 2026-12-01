@@ -8,6 +8,7 @@ import { useRoute, go, href, back } from "./router.js";
 import { Toasts, ShelfMenu, IconButton, Tile, DRAG_COL, hasDraggedItem, readDraggedItem } from "./components.js";
 import * as A from "./actions.js";
 import * as simkl from "./simkl.js";
+import * as sync from "./sync.js";
 import * as together from "./together.js";
 import { Home } from "./pages/home.js";
 import { Discover, Search } from "./pages/discover.js";
@@ -18,6 +19,7 @@ import { TogetherPage, RoomBanner } from "./pages/together.js";
 import { Settings } from "./pages/settings.js";
 import { Player } from "./pages/player.js";
 import { Dock } from "./pages/dock.js";
+import { Watch } from "./pages/watch.js";
 import * as session from "./session.js";
 import { usePlayback, play } from "./session.js";
 import { LOGO_RING, LOGO_BLADES, LOGO_OPENING } from "./logo.js";
@@ -37,9 +39,10 @@ function Mark({ size = 24 }) {
   </svg>`;
 }
 
-function NavLink({ to, icon, label, active, badge }) {
-  return html`<a class=${"side-link" + (active ? " active" : "")} href=${to} aria-current=${active ? "page" : undefined}>
-    <${Icon} name=${icon} size=${18} /><span>${label}</span>${badge ? html`<span class="nav-badge">${badge}</span>` : null}
+/** `short` is the one-word label the phone's bottom bar shows; the full label stays the accessible name. */
+function NavLink({ to, icon, label, short, active, badge }) {
+  return html`<a class=${"side-link" + (active ? " active" : "")} href=${to} aria-current=${active ? "page" : undefined} aria-label=${short ? label : undefined}>
+    <${Icon} name=${icon} size=${18} /><span class="lbl-full" aria-hidden=${short ? "true" : undefined}>${label}</span>${short ? html`<span class="lbl-short" aria-hidden="true">${short}</span>` : null}${badge ? html`<span class="nav-badge">${badge}</span>` : null}
   </a>`;
 }
 
@@ -108,11 +111,11 @@ function Sidebar({ route }) {
   return html`<aside class="sidebar">
     <a class="brand" href="#/home"><${Mark} size=${26} /><span>Aperture</span></a>
     <nav aria-label="Browse">
-      <${NavLink} to="#/home" icon="home" label="Home" active=${seg === "home"} />
-      <${NavLink} to="#/discover" icon="compass" label="Discover" active=${seg === "discover" || seg === "search"} />
-      <${NavLink} to="#/library" icon="library" label="Library" active=${seg === "library"} />
-      <${NavLink} to="#/downloads" icon="download" label="Downloads" active=${seg === "downloads"} badge=${active || null} />
-      <${NavLink} to="#/together" icon="users" label=${room?.status === "connected" ? `Room · ${room.peers.length}` : "Watch together"} active=${seg === "together"} />
+      <${NavLink} to="#/home" icon="home" label="Home" short="Home" active=${seg === "home"} />
+      <${NavLink} to="#/discover" icon="compass" label="Discover" short="Discover" active=${seg === "discover" || seg === "search"} />
+      <${NavLink} to="#/library" icon="library" label="Library" short="Library" active=${seg === "library" || seg === "shelf"} />
+      <${NavLink} to="#/downloads" icon="download" label="Downloads" short="Downloads" active=${seg === "downloads"} badge=${active || null} />
+      <${NavLink} to="#/together" icon="users" label=${room?.status === "connected" ? `Room · ${room.peers.length}` : "Watch together"} short=${room?.status === "connected" ? "Room" : "Together"} active=${seg === "together"} />
     </nav>
     <div class="side-section">
       <div class="side-head"><span>Shelves</span><${IconButton} icon="plus" label="New shelf" size=${15} onClick=${() => setAdding(!adding)} /></div>
@@ -139,11 +142,11 @@ function Status() {
   const s = app.settings.simkl;
   const chips = [];
   if (room && room.status !== "closed")
-    chips.push(html`<a class="chip live" href="#/together" key="room"><i class="dot"></i>${room.code} · ${room.peers.length} here</a>`);
+    chips.push(html`<a class="chip live" href="#/together" key="room" title=${`Room ${room.code}`}><i class="dot"></i><span class="chip-text">${room.code} · ${room.peers.length} here</span></a>`);
   if (active.length)
-    chips.push(html`<a class="chip" href="#/downloads" key="dl"><${Icon} name="download" size=${14} />${active.length} downloading${speed ? " · " + rate(speed) : ""}</a>`);
+    chips.push(html`<a class="chip" href="#/downloads" key="dl"><${Icon} name="download" size=${14} /><span class="chip-text">${active.length} downloading${speed ? " · " + rate(speed) : ""}</span></a>`);
   if (s.token)
-    chips.push(html`<a class="chip" href="#/settings/simkl" key="sk">${s.pending.length ? html`<i class="dot warn"></i>${s.pending.length} to upload` : html`<${Icon} name="check" size=${14} />Simkl${s.lastSync ? " · " + ago(s.lastSync) : ""}`}</a>`);
+    chips.push(html`<a class="chip" href="#/settings/simkl" key="sk">${s.pending.length ? html`<i class="dot warn"></i><span class="chip-text">${s.pending.length} to upload</span>` : html`<${Icon} name="check" size=${14} /><span class="chip-text">Simkl${s.lastSync ? " · " + ago(s.lastSync) : ""}</span>`}</a>`);
   return html`<div class="status">${chips}</div>`;
 }
 
@@ -152,8 +155,9 @@ function TopBar({ route }) {
   const [q, setQ] = useState(route.segs[0] === "search" ? route.query.get("q") || "" : "");
   const timer = useRef();
 
+  // The box mirrors the search being shown, and empties when you leave the results.
   useEffect(() => {
-    if (route.segs[0] === "search") setQ(route.query.get("q") || "");
+    setQ(route.segs[0] === "search" ? route.query.get("q") || "" : "");
   }, [route.raw]);
 
   useEffect(() => {
@@ -166,7 +170,10 @@ function TopBar({ route }) {
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      clearTimeout(timer.current);
+    };
   }, []);
 
   const submit = (value) => {
@@ -176,11 +183,13 @@ function TopBar({ route }) {
     else if (route.segs[0] === "search") go("#/discover");
   };
 
+  // On a phone the bottom bar covers the top-level screens, so Back only appears one level down.
+  const deep = ["detail", "search", "shelf"].includes(route.segs[0]);
   return html`<header class="topbar">
-    <${IconButton} icon="back" label="Back" onClick=${back} />
+    <${IconButton} icon="back" label="Back" class=${"back-btn" + (deep ? "" : " at-root")} onClick=${back} />
     <form class="search" role="search" onSubmit=${(e) => (e.preventDefault(), submit(q))}>
       <${Icon} name="search" size=${16} />
-      <input ref=${input} type="search" placeholder="Search your addons" aria-label="Search" value=${q}
+      <input ref=${input} type="search" enterkeyhint="search" placeholder="Search your addons" aria-label="Search" value=${q}
         onInput=${(e) => {
           setQ(e.target.value);
           clearTimeout(timer.current);
@@ -191,6 +200,7 @@ function TopBar({ route }) {
     </form>
     <span class="grow"></span>
     <${Status} />
+    <a class=${"icon-btn top-settings" + (route.segs[0] === "settings" ? " on" : "")} href="#/settings" aria-label="Settings"><${Icon} name="settings" size=${20} /></a>
   </header>`;
 }
 
@@ -209,7 +219,7 @@ function Page({ route }) {
     case "library":
       return html`<${Library} />`;
     case "shelf":
-      return html`<${ShelfPage} id=${s1} />`;
+      return html`<${ShelfPage} key=${s1} id=${s1} />`;
     case "downloads":
       return html`<${Downloads} />`;
     case "together":
@@ -221,6 +231,14 @@ function Page({ route }) {
   }
 }
 
+/** Paint the theme, then colour Android's status and navigation bars to match it. */
+function applyTheme(appearance) {
+  applyAppearance(appearance);
+  const root = document.documentElement;
+  const ground = getComputedStyle(root).getPropertyValue("--ground").trim();
+  if (/^#[0-9a-f]{6}$/i.test(ground)) bridge.sys.chrome(ground, root.style.colorScheme === "light");
+}
+
 function App() {
   const route = useRoute();
   const app = useApp();
@@ -229,10 +247,10 @@ function App() {
   const main = useRef();
 
   useEffect(() => {
-    applyAppearance(app.settings.appearance);
+    applyTheme(app.settings.appearance);
   }, [app.settings.appearance]);
   useEffect(() => {
-    const f = () => applyAppearance(getApp().settings.appearance);
+    const f = () => applyTheme(getApp().settings.appearance);
     window.addEventListener("aperture:scheme", f);
     return () => window.removeEventListener("aperture:scheme", f);
   }, []);
@@ -242,6 +260,7 @@ function App() {
 
   if (!ready) return html`<div class="boot" aria-busy="true"></div>`;
   if (route.segs[0] === "play") return html`<${Player} /><${Toasts} />`;
+  if (route.segs[0] === "watch") return html`<${Watch} /><${Toasts} />`;
 
   return html`<div class=${"app" + (docked ? " has-dock" : "")}>
     <${Sidebar} route=${route} />
@@ -260,8 +279,9 @@ async function boot() {
   render(html`<${App} />`, document.getElementById("app"));
   await loadApp();
   const s = getApp().settings;
-  applyAppearance(s.appearance);
-  document.documentElement.classList.toggle("desktop", bridge.isDesktop);
+  applyTheme(s.appearance);
+  document.documentElement.classList.toggle("desktop", bridge.isDesktop && !bridge.isAndroid);
+  document.documentElement.classList.toggle("android", bridge.isAndroid);
 
   try {
     await bridge.downloads.onChange((items) => live.set((st) => ({ ...st, downloads: items })));
@@ -272,15 +292,26 @@ async function boot() {
   } catch (e) {
     console.warn(e);
   }
-  bridge.sys.mpvAvailable().then((v) => live.set((st) => ({ ...st, mpv: v })));
+  const mpvChecked = bridge.sys.mpvAvailable().then((v) => live.set((st) => ({ ...st, mpv: v })));
+  bridge.mpv.embedded().then((v) => live.set((st) => ({ ...st, mpvInside: !!v })));
+  bridge.external.available().then((v) => live.set((st) => ({ ...st, external: v })));
   live.set((st) => ({ ...st, ready: true }));
 
   if (simkl.isLinked()) simkl.autoSync("full");
+  sync.startAutoSync();
 
   // Closing the app: give the player a moment to send its last scrobble, push
   // anything Simkl hasn't seen, save state, then really close.
   const T = window.__TAURI__;
-  if (bridge.isDesktop && T.window) {
+  if (bridge.isAndroid) {
+    // Android never says "closing": the app is just sent to the background, and may be killed there.
+    // Save and push what Simkl hasn't seen while we still can.
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "hidden") return;
+      flushState();
+      simkl.autoSync("push");
+    });
+  } else if (bridge.isDesktop && T.window) {
     const win = T.window.getCurrentWindow();
     let closing = false;
     win.onCloseRequested(async (event) => {
@@ -291,6 +322,7 @@ async function boot() {
         (async () => {
           await runExitHooks(2500);
           await simkl.autoSync("push");
+          await sync.syncBeforeExit(3000);
         })(),
         new Promise((r) => setTimeout(r, 3500)),
       ]);
@@ -306,11 +338,13 @@ async function boot() {
   }
   // Dev only: ?mpv&dock opens a pretend mpv session so the Now Playing dock can be checked.
   if (!bridge.isDesktop && new URLSearchParams(location.search).has("dock")) {
+    await mpvChecked; // play() falls back to the built-in player until it knows mpv is there
     const first = Object.values(getApp().library).find((i) => i.type === "series") || Object.values(getApp().library)[0];
     play({ type: first.type, id: first.id, videoId: first.id + ":2:4", name: first.name, poster: first.poster, season: 2, episode: 4, episodeTitle: "Hold the line",
       resumeAt: 1260, stream: { url: "https://example.invalid/x.mkv", title: "x", addonName: "Dev" } }, { engine: "mpv", announce: false });
   }
-  if (!location.hash) location.hash = "#/home";
+  // Replace, so Back from Home leaves the app instead of landing on an empty entry first.
+  if (!location.hash) location.replace("#/home");
 }
 
 boot().catch((e) => {
