@@ -40,6 +40,8 @@ pub enum MpvEvent {
         speed: f64,
         volume: f64,
         seeking: bool,
+        /// Playback is waiting for the network (mpv's `paused-for-cache`).
+        buffering: bool,
     },
     Tracks {
         tracks: Vec<Track>,
@@ -89,7 +91,36 @@ struct Live {
     speed: f64,
     volume: f64,
     seeking: bool,
+    buffering: bool,
 }
+
+/// How mpv treats the network, for every way Aperture starts it. Streams from debrid and proxy
+/// servers are high-bitrate and the connection sometimes drops or runs slow: without these mpv
+/// buffers only what it must, pauses the moment the buffer empties, and restarts with about a
+/// second of video, so it freezes again straight away.
+pub const NETWORK_OPTIONS: &[(&str, &str)] = &[
+    ("cache", "yes"),
+    // Read well ahead (the default 150 MiB is under a minute of a 4K remux).
+    ("demuxer-max-bytes", "400MiB"),
+    ("demuxer-max-back-bytes", "64MiB"),
+    ("demuxer-readahead-secs", "180"),
+    // After a stall, wait until a few seconds are buffered instead of flapping between play and stall.
+    ("cache-pause-wait", "5"),
+    ("network-timeout", "20"),
+    // A dropped connection (or a 5xx from the server) is retried instead of ending the file.
+    (
+        "stream-lavf-o",
+        "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_on_http_error=5xx,reconnect_delay_max=5",
+    ),
+];
+
+/// Where mpv writes its log (warnings, stalls, reconnects), when the shell has said where.
+/// Worth reading when playback hitches: `mpv.log` in Aperture's data folder.
+pub fn log_file() -> Option<PathBuf> {
+    std::env::var_os("APERTURE_LOG_DIR").map(|d| PathBuf::from(d).join("mpv.log"))
+}
+
+pub const LOG_LEVELS: &str = "all=warn,cplayer=info,cache=info,stream=info,vd=info,vo=info";
 
 impl MpvHandle {
     pub fn command(&self, args: Vec<Value>) {
@@ -199,6 +230,7 @@ pub async fn connect(socket: &Path, wait: Duration, sink: EventSink) -> Result<M
         "volume",
         "seeking",
         "track-list",
+        "paused-for-cache",
     ]
     .iter()
     .enumerate()
@@ -258,6 +290,7 @@ pub async fn connect(socket: &Path, wait: Duration, sink: EventSink) -> Result<M
                             "speed" => l.speed = data.as_f64().unwrap_or(l.speed),
                             "volume" => l.volume = data.as_f64().unwrap_or(l.volume),
                             "seeking" => l.seeking = data.as_bool().unwrap_or(false),
+                            "paused-for-cache" => l.buffering = data.as_bool().unwrap_or(false),
                             _ => {}
                         }
                         MpvEvent::State {
@@ -267,6 +300,7 @@ pub async fn connect(socket: &Path, wait: Duration, sink: EventSink) -> Result<M
                             speed: l.speed,
                             volume: l.volume,
                             seeking: l.seeking,
+                            buffering: l.buffering,
                         }
                     };
                     // Position ticks arrive at frame rate; everything else is rare, so send at once.
@@ -338,6 +372,13 @@ pub async fn play(opts: PlayOptions, sink: EventSink) -> Result<MpvHandle, Strin
     let mut cmd = tokio::process::Command::new(crate::sys::mpv_program());
     #[cfg(windows)]
     cmd.creation_flags(crate::sys::CREATE_NO_WINDOW);
+    for (k, v) in NETWORK_OPTIONS {
+        cmd.arg(format!("--{k}={v}"));
+    }
+    if let Some(log) = log_file() {
+        cmd.arg(format!("--log-file={}", log.display()))
+            .arg(format!("--msg-level={LOG_LEVELS}"));
+    }
     cmd.arg("--no-terminal")
         .arg("--force-window=immediate")
         .arg("--keep-open=no")

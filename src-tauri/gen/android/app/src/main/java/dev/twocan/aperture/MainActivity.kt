@@ -121,8 +121,17 @@ class MainActivity : TauriActivity() {
         "input-vo-keyboard" to "no",
         "save-position-on-quit" to "no",
         "audio-fallback-to-null" to "yes",
-        "demuxer-max-bytes" to "64MiB",
+        // The same network behaviour as the desktop (see NETWORK_OPTIONS in crates/core/src/mpv.rs),
+        // with a smaller buffer: phones have less memory.
+        "cache" to "yes",
+        "demuxer-max-bytes" to "128MiB",
         "demuxer-max-back-bytes" to "32MiB",
+        "demuxer-readahead-secs" to "180",
+        "cache-pause-wait" to "5",
+        "network-timeout" to "20",
+        "stream-lavf-o" to "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_on_http_error=5xx,reconnect_delay_max=5",
+        "log-file" to File(filesDir, "mpv.log").absolutePath,
+        "msg-level" to "all=warn,cplayer=info,cache=info,stream=info,vd=info,vo=info",
         "input-ipc-server" to mpvSocket,
       )) m.setOptionString(k, v)
       m.init()

@@ -173,7 +173,7 @@ export function Watch() {
         ${connected ? html`<span class="live-chip"><${Icon} name="users" size=${14} /> ${room.peers.length}</span>` : null}
       </div>
 
-      ${starting || (pb.busy && !pb.ended) ? html`<div class="p-spinner" role="status" aria-label="Loading"></div>` : null}
+      ${starting || (pb.busy && !pb.ended) ? html`<div class="p-spinner" role="status" aria-label="Loading"></div>` : pb.buffering && !pb.ended ? html`<div class="p-spinner" role="status" aria-label="Buffering"></div>` : null}
       ${pb.ended && info.type === "series" && !pb.busy
         ? html`<div class="p-next"><p>Finished ${titleOf(info)}</p><div class="row"><${Button} variant="primary" icon="next" disabled=${nextBusy} onClick=${next}>${nextBusy ? "Finding next…" : "Next episode"}</${Button}><${Button} onClick=${leaveInside}>Back</${Button}></div></div>`
         : null}

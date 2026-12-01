@@ -178,6 +178,15 @@ impl Mpv {
             // Options a build doesn't have (osc without Lua, say) just fail; that's fine.
             unsafe { (api.set_option_string)(handle, cstr(k).as_ptr(), cstr(v).as_ptr()) };
         }
+        let log = aperture_core::mpv::log_file().map(|p| p.to_string_lossy().into_owned());
+        let mut more: Vec<(&str, &str)> = aperture_core::mpv::NETWORK_OPTIONS.to_vec();
+        if let Some(l) = log.as_deref() {
+            more.push(("log-file", l));
+            more.push(("msg-level", aperture_core::mpv::LOG_LEVELS));
+        }
+        for (k, v) in more {
+            unsafe { (api.set_option_string)(handle, cstr(k).as_ptr(), cstr(v).as_ptr()) };
+        }
         if unsafe { (api.initialize)(handle) } < 0 {
             return None;
         }

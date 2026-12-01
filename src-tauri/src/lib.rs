@@ -482,6 +482,8 @@ pub fn run() {
         .setup(move |app| {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir).ok();
+            // mpv's log (stalls, reconnects, warnings) goes next to the saved state.
+            std::env::set_var("APERTURE_LOG_DIR", &data_dir);
             // Desktop saves to ~/Videos/Aperture. On Android the app's own storage needs no
             // permission prompt, and the files go away with the app.
             let default_dl = if cfg!(mobile) {

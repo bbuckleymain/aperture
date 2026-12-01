@@ -78,7 +78,13 @@ async fn observes_properties_and_sends_commands() {
         .filter(|c| c["command"][0] == "observe_property")
         .map(|c| c["command"][2].as_str().unwrap().to_string())
         .collect();
-    for want in ["time-pos", "duration", "pause", "track-list"] {
+    for want in [
+        "time-pos",
+        "duration",
+        "pause",
+        "track-list",
+        "paused-for-cache",
+    ] {
         assert!(
             observed.contains(&want.to_string()),
             "missing observer for {want}"
@@ -99,6 +105,9 @@ async fn observes_properties_and_sends_commands() {
             .unwrap();
     }
     push.send(prop("pause", json!(true))).unwrap();
+    // The network ran dry, then recovered.
+    push.send(prop("paused-for-cache", json!(true))).unwrap();
+    push.send(prop("paused-for-cache", json!(false))).unwrap();
     push.send(prop(
         "track-list",
         json!([{"id":1,"type":"audio","lang":"eng","selected":true},{"id":1,"type":"video"}]),
@@ -130,6 +139,16 @@ async fn observes_properties_and_sends_commands() {
     let last = states.last().unwrap();
     assert!(last.2, "last state is paused");
     assert_eq!(last.1, 7200.0);
+    // A stall is reported while it lasts, and cleared when the network catches up.
+    let buffering: Vec<bool> = got
+        .iter()
+        .filter_map(|e| match e {
+            MpvEvent::State { buffering, .. } => Some(*buffering),
+            _ => None,
+        })
+        .collect();
+    assert!(buffering.contains(&true), "the stall was reported");
+    assert_eq!(buffering.last(), Some(&false), "and it cleared");
     assert!(got.iter().any(
         |e| matches!(e, MpvEvent::Tracks { tracks } if tracks.len() == 1 && tracks[0].selected)
     ));
