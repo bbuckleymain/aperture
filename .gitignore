@@ -10,3 +10,5 @@ src-tauri/target/
 .taste-skill/inspect*/
 .impeccable/review/
 *.log
+dist/
+graphify-out/

@@ -363,7 +363,7 @@ export function Player() {
       <video ref=${videoRef} playsinline preload="auto" onPointerDown=${(e) => ((ptype.current = e.pointerType), (shownAtDown.current = shownRef.current))} onClick=${onVideoClick} onDblClick=${() => ptype.current !== "touch" && toggleFs()}
         onTimeUpdate=${(e) => (setT(e.target.currentTime), e.target.buffered.length && setBuffered(e.target.buffered.end(e.target.buffered.length - 1)), feed())}
         onPlay=${() => (setPaused(false), setWaiting(false), feed())} onPause=${() => (setPaused(true), feed())} onEnded=${onEnded}
-        onSeeked=${feed} onRateChange=${(e) => (setRate(e.target.playbackRate), feed())}
+        onSeeking=${(e) => setT(e.target.currentTime)} onSeeked=${feed} onRateChange=${(e) => (setRate(e.target.playbackRate), feed())}
         onLoadedMetadata=${(e) => setDur(e.target.duration)} onDurationChange=${(e) => setDur(e.target.duration)}
         onWaiting=${() => setWaiting(true)} onPlaying=${() => setWaiting(false)} onCanPlay=${() => setWaiting(false)}
         onVolumeChange=${(e) => (setVol(e.target.volume), setMuted(e.target.muted))}
