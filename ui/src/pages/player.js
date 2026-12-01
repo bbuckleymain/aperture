@@ -5,6 +5,7 @@ import { useLive, getApp, toast } from "../store.js";
 import { IconButton, Button } from "../components.js";
 import { fetchSubtitles, srtToVtt } from "../addons.js";
 import * as bridge from "../bridge.js";
+import { useAndroidPlayerScreen } from "../screen.js";
 import { onExit } from "../lifecycle.js";
 import * as together from "../together.js";
 import { createTracker, mediaToast } from "../tracker.js";
@@ -76,16 +77,12 @@ export function Player() {
   const v = () => videoRef.current;
 
   // On a phone the picture owns the screen: landscape, no system bars, screen stays on.
+  useAndroidPlayerScreen(() => setFs(true));
+
   useEffect(() => {
-    if (!bridge.isAndroid) return;
-    bridge.sys.fullscreen(true).then(() => setFs(true)).catch(() => {});
-    bridge.sys.keepAwake(true);
     const onHide = () => document.visibilityState === "hidden" && v()?.pause();
     document.addEventListener("visibilitychange", onHide);
-    return () => {
-      document.removeEventListener("visibilitychange", onHide);
-      bridge.sys.keepAwake(false);
-    };
+    return () => document.removeEventListener("visibilitychange", onHide);
   }, []);
 
   // One tracker per title: progress, Simkl, rooms.
@@ -103,7 +100,6 @@ export function Player() {
       tr.finish("exit");
       clearTimeout(idle.current);
       hlsRef.current?.destroy();
-      bridge.sys.fullscreen(false).catch(() => {});
     };
   }, [info?.videoId]);
 

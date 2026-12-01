@@ -3,6 +3,7 @@ package dev.twocan.aperture
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.net.Uri
@@ -78,6 +79,28 @@ class MainActivity : TauriActivity() {
     // Leaving the app pauses the video; the page hears it over IPC like any other pause.
     if (surface?.visibility == View.VISIBLE) mpv?.setPropertyBoolean("pause", true)
     super.onPause()
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    // A dialog, a rotation or coming back from the background hands the system bars back. While
+    // the player is on, put them away again; otherwise "full screen" quietly stops being full.
+    if (hasFocus && immersive) hideSystemBars()
+  }
+
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    // Rotating to landscape (or a theme change) can re-show the bars even though the window keeps
+    // focus, so this cannot rely on onWindowFocusChanged.
+    if (immersive) hideSystemBars()
+  }
+
+  private var immersive = false
+
+  private fun hideSystemBars() {
+    val ctl = WindowCompat.getInsetsController(window, window.decorView)
+    ctl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    ctl.hide(WindowInsetsCompat.Type.systemBars())
   }
 
   override fun onDestroy() {
@@ -202,10 +225,10 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun setImmersive(on: Boolean, landscape: Boolean) {
       runOnUiThread {
+        immersive = on
         val ctl = WindowCompat.getInsetsController(window, window.decorView)
         if (on) {
-          ctl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-          ctl.hide(WindowInsetsCompat.Type.systemBars())
+          hideSystemBars()
           window.attributes = window.attributes.also {
             it.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
           }

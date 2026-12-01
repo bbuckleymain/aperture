@@ -5,6 +5,7 @@ import { html, Icon, clock } from "../util.js";
 import { useLive } from "../store.js";
 import { IconButton, Button } from "../components.js";
 import * as bridge from "../bridge.js";
+import { useAndroidPlayerScreen } from "../screen.js";
 import { usePlayback, playback, controls, playNext, titleOf, rememberTrack, leaveInside } from "../session.js";
 import { ChatPanel } from "./player.js";
 import { SkipButton } from "../skip.js";
@@ -47,11 +48,12 @@ export function Watch() {
   // The page goes clear so the video drawn underneath shows through.
   useEffect(() => {
     document.documentElement.classList.add("video-inside");
-    return () => {
-      document.documentElement.classList.remove("video-inside");
-      bridge.sys.fullscreen(false).catch(() => {});
-    };
+    return () => document.documentElement.classList.remove("video-inside");
   }, []);
+
+  // Same as the built-in player: on a phone the picture owns the screen, and mpv keeps playing
+  // while the screen stays on (the display would otherwise dim and sleep mid-episode).
+  useAndroidPlayerScreen(() => setFs(true));
 
   const wake = () => {
     setShow(true);
@@ -100,7 +102,7 @@ export function Watch() {
     clearTimeout(L.timer);
     L.timer = setTimeout(() => (wasShown && !playback.get().paused ? setShow(false) : wake()), 320);
   };
-  const exit = () => (fs ? toggleFs() : leaveInside());
+  const exit = () => (fs && !bridge.isAndroid ? toggleFs() : leaveInside());
   const next = async () => {
     if (nextBusy || !info) return;
     setNextBusy(true);
