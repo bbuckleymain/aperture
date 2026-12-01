@@ -3,23 +3,40 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+#[cfg(unix)]
 use tokio::net::UnixListener;
 
 /// A stand-in for mpv: records what we send, pushes events we choose.
+/// (A Unix socket here; a named pipe on Windows, which is what mpv itself offers there.)
 async fn fake_mpv() -> (
     std::path::PathBuf,
     Arc<Mutex<Vec<Value>>>,
     tokio::sync::mpsc::UnboundedSender<Value>,
 ) {
+    #[cfg(unix)]
     let path = std::env::temp_dir().join(format!("fake-mpv-{}.sock", uuid::Uuid::new_v4()));
+    #[cfg(windows)]
+    let path = mpv::new_socket_path("test");
+    #[cfg(unix)]
     let listener = UnixListener::bind(&path).unwrap();
+    #[cfg(windows)]
+    let server = tokio::net::windows::named_pipe::ServerOptions::new()
+        .first_pipe_instance(true)
+        .create(&path)
+        .unwrap();
     let received = Arc::new(Mutex::new(Vec::new()));
     let (push_tx, mut push_rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
     let rec = received.clone();
     tokio::spawn(async move {
+        #[cfg(unix)]
         let (stream, _) = listener.accept().await.unwrap();
-        let (r, mut w) = stream.into_split();
-        tokio::spawn(async move {
+        #[cfg(windows)]
+        let stream = {
+            server.connect().await.unwrap();
+            server
+        };
+        let (r, mut w) = tokio::io::split(stream);
+        let reader = tokio::spawn(async move {
             let mut lines = BufReader::new(r).lines();
             while let Ok(Some(l)) = lines.next_line().await {
                 rec.lock().unwrap().push(serde_json::from_str(&l).unwrap());
@@ -28,6 +45,9 @@ async fn fake_mpv() -> (
         while let Some(v) = push_rx.recv().await {
             w.write_all(format!("{v}\n").as_bytes()).await.unwrap();
         }
+        // "mpv exits": both halves must go for the connection to close (a named pipe needs it).
+        reader.abort();
+        drop(w);
     });
     (path, received, push_tx)
 }
@@ -158,7 +178,11 @@ async fn observes_properties_and_sends_commands() {
 
 #[tokio::test]
 async fn connect_fails_cleanly_when_mpv_never_appears() {
-    let p = std::env::temp_dir().join("aperture-no-such.sock");
+    let p = if cfg!(windows) {
+        mpv::new_socket_path("nobody-home")
+    } else {
+        std::env::temp_dir().join("aperture-no-such.sock")
+    };
     let r = mpv::connect(&p, Duration::from_millis(300), Arc::new(|_| {})).await;
     assert!(r.is_err());
 }

@@ -115,9 +115,21 @@ fn sanitize(title: &str) -> String {
     let cleaned = cleaned[..end].trim_end();
     if cleaned.is_empty() {
         "download".into()
+    } else if windows_reserved(cleaned) {
+        format!("_{cleaned}")
     } else {
         cleaned.to_string()
     }
+}
+
+/// Windows can't create files called CON, NUL, COM1… (with or without an extension).
+fn windows_reserved(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.len() == 4
+            && stem.as_bytes()[3].is_ascii_digit()
+            && stem.as_bytes()[3] != b'0')
 }
 
 /// `Content-Range: bytes 100-199/1000` -> (Some(100), Some(1000)); `bytes */1000` -> (None, Some(1000)).
@@ -714,6 +726,16 @@ mod tests {
         assert_eq!(sanitize("   "), "download");
         assert_eq!(sanitize("a/b"), "a_b");
         assert!(!sanitize("..").contains('.'));
+    }
+
+    #[test]
+    fn names_windows_cannot_create_get_a_prefix() {
+        assert_eq!(sanitize("CON"), "_CON");
+        assert_eq!(sanitize("nul.final"), "_nul.final");
+        assert_eq!(sanitize("COM1"), "_COM1");
+        assert_eq!(sanitize("Console"), "Console");
+        assert_eq!(sanitize("COM0"), "COM0");
+        assert_eq!(sanitize("A: B? C*"), "A_ B_ C_");
     }
 
     #[test]

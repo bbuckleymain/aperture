@@ -26,7 +26,7 @@ function useMeta(app, type, id) {
 function engineHint(engine, d, other) {
   if (engine === "mpv") return "Opens in mpv";
   if (engine === "external") return "Opens in another player app. It reports back where you stopped if it can.";
-  if (!d.webSafe && !other) return bridge.isAndroid ? "This stream probably needs a player app such as mpv, VLC or MX Player" : "This stream probably needs mpv: sudo dnf install mpv";
+  if (!d.webSafe && !other) return bridge.isAndroid ? "This stream probably needs a player app such as mpv, VLC or MX Player" : `This stream probably needs mpv: ${bridge.mpvInstallCmd}`;
   return "Plays in Aperture";
 }
 

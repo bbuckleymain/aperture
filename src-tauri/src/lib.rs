@@ -188,6 +188,15 @@ fn mpv_target_ok(url: &str) -> bool {
         || url.starts_with("https://")
         || url.starts_with("file://")
         || url.starts_with('/')
+        || (cfg!(windows) && is_drive_path(url))
+}
+
+/// `C:\Videos\a.mkv` or `C:/Videos/a.mkv`: a local file on Windows. Not `\\.\pipe\…`-style device
+/// paths, which mpv would happily open.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_drive_path(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')
 }
 
 #[tauri::command]

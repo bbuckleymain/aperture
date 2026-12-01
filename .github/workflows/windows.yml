@@ -1,0 +1,117 @@
+name: Windows
+
+# Builds the Windows installer, tests it on a real Windows machine, and (when given a release tag)
+# attaches it to that release:  gh workflow run windows.yml -f tag=v0.1.4
+on:
+  push:
+    branches: [windows-port, master]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Attach the installer to this existing release (leave empty to only build)"
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            src-tauri -> target
+
+      - name: Install JS dependencies
+        run: bun install --frozen-lockfile
+
+      - name: UI tests
+        run: bun test ui/test
+
+      - name: Core tests (named-pipe mpv IPC, downloads, relay)
+        run: cargo test -p aperture-core
+
+      - name: Bundle mpv
+        shell: pwsh
+        run: |
+          # mpv for Windows (shinchiro's build, GPL). The installer ships it next to Aperture, so
+          # video works without installing anything else.
+          $rel = gh api repos/shinchiro/mpv-winbuild-cmake/releases/latest | ConvertFrom-Json
+          $asset = $rel.assets | Where-Object { $_.name -match '^mpv-x86_64-\d{8}-git-[0-9a-f]+\.7z$' } | Select-Object -First 1
+          if (-not $asset) { throw "no mpv build found in release $($rel.tag_name)" }
+          Write-Host "mpv: $($asset.name) ($($rel.tag_name))"
+          Invoke-WebRequest $asset.browser_download_url -OutFile mpv.7z
+          7z x mpv.7z -osrc-tauri/mpv-win -y | Out-Null
+          Remove-Item -Recurse -Force src-tauri/mpv-win/doc, src-tauri/mpv-win/installer -ErrorAction SilentlyContinue
+          Get-ChildItem src-tauri/mpv-win | Select-Object Name, Length | Format-Table
+          if (-not (Test-Path src-tauri/mpv-win/mpv.exe)) { throw "mpv.exe missing from the archive" }
+          # The bundled player really runs (no window: synthetic video, null outputs).
+          & src-tauri/mpv-win/mpv.exe --no-config --vo=null --ao=null --length=1 "av://lavfi:testsrc=d=2" | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "bundled mpv failed with exit code $LASTEXITCODE" }
+          "$($asset.name)" | Out-File mpv-build.txt
+
+      - name: Build UI
+        run: bun run build
+
+      - name: Build installer
+        working-directory: src-tauri
+        run: bun x @tauri-apps/cli@2 build --bundles nsis
+
+      - name: Collect installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          $inst = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          if (-not $inst) { throw "no installer was built" }
+          Copy-Item $inst.FullName out/
+          Get-ChildItem out | Select-Object Name, Length | Format-Table
+
+      - name: Install and launch (smoke test)
+        shell: pwsh
+        run: |
+          $inst = (Get-ChildItem out/*-setup.exe | Select-Object -First 1).FullName
+          Start-Process -FilePath $inst -ArgumentList '/S' -Wait
+          $dir = Get-ChildItem $env:LOCALAPPDATA -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'mpv\mpv.exe') } | Select-Object -First 1
+          if (-not $dir) { Get-ChildItem $env:LOCALAPPDATA -Directory | Out-Host; throw "Aperture was not installed (no folder with mpv\mpv.exe)" }
+          Write-Host "installed to $($dir.FullName)"
+          Get-ChildItem $dir.FullName | Select-Object Name, Length | Format-Table
+          $exe = Get-ChildItem $dir.FullName -Filter *.exe | Where-Object { $_.Name -notmatch 'unins' } | Select-Object -First 1
+          $p = Start-Process -FilePath $exe.FullName -PassThru
+          Start-Sleep -Seconds 25
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\out\launch.png")
+          $alive = -not $p.HasExited
+          $wins = Get-Process | Where-Object { $_.ProcessName -match 'aperture|msedgewebview2' } | Select-Object ProcessName, Id, MainWindowTitle
+          $wins | Format-Table | Out-Host
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          if (-not $alive) { throw "Aperture exited by itself during the first 25 seconds" }
+          Write-Host "Aperture stayed running for 25 s"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aperture-windows
+          path: out/*
+          if-no-files-found: warn
+
+      - name: Attach to release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' }}
+        shell: pwsh
+        run: |
+          $inst = (Get-ChildItem out/*-setup.exe | Select-Object -First 1).FullName
+          gh release upload "${{ inputs.tag }}" $inst --clobber --repo "${{ github.repository }}"

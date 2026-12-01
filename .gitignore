@@ -12,3 +12,6 @@ src-tauri/target/
 *.log
 dist/
 graphify-out/
+
+# Windows build: mpv is downloaded here by CI and bundled into the installer.
+/src-tauri/mpv-win/

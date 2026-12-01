@@ -3,9 +3,17 @@
 import { uid } from "./util.js";
 
 const T = window.__TAURI__;
+function isAndroidUA() {
+  return /Android/i.test(navigator.userAgent);
+}
 /** True inside the Tauri shell, on any platform (Linux desktop or Android). */
 export const isDesktop = !!(T && T.core);
 const params = new URLSearchParams(location.search);
+/** Windows desktop (`?windows` simulates it in a browser). */
+export const isWindows = !isAndroidUA() && (/Windows/i.test(navigator.userAgent) || (!isDesktop && params.has("windows")));
+/** How to get mpv on this desktop, for hints. */
+export const mpvInstallCmd = isWindows ? "winget install mpv" : "sudo dnf install mpv";
+
 /** Android app. `?android` simulates it in a desktop browser so the phone UI can be checked. */
 export const isAndroid = (isDesktop && /Android/i.test(navigator.userAgent)) || (!isDesktop && params.has("android"));
 /** The small Kotlin bridge in MainActivity (absent on desktop and in a browser). */

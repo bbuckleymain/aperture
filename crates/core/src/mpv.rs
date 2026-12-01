@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+#[cfg(unix)]
 use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 
@@ -161,11 +162,23 @@ fn parse_tracks(list: &Value) -> Vec<Track> {
         .unwrap_or_default()
 }
 
+/// mpv's IPC channel: a Unix socket, or a named pipe on Windows.
+#[cfg(unix)]
+async fn open_ipc(path: &Path) -> std::io::Result<UnixStream> {
+    UnixStream::connect(path).await
+}
+#[cfg(windows)]
+async fn open_ipc(
+    path: &Path,
+) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
+    tokio::net::windows::named_pipe::ClientOptions::new().open(path)
+}
+
 /// Connect to an mpv IPC socket that already exists (or will within `wait`).
 pub async fn connect(socket: &Path, wait: Duration, sink: EventSink) -> Result<MpvHandle, String> {
     let deadline = Instant::now() + wait;
     let stream = loop {
-        match UnixStream::connect(socket).await {
+        match open_ipc(socket).await {
             Ok(s) => break s,
             Err(e) if Instant::now() < deadline => {
                 let _ = e;
@@ -174,7 +187,7 @@ pub async fn connect(socket: &Path, wait: Duration, sink: EventSink) -> Result<M
             Err(e) => return Err(format!("could not reach mpv: {e}")),
         }
     };
-    let (read_half, mut write_half) = stream.into_split();
+    let (read_half, mut write_half) = tokio::io::split(stream);
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
 
     // Subscribe to everything the UI needs.
@@ -283,6 +296,7 @@ pub async fn connect(socket: &Path, wait: Duration, sink: EventSink) -> Result<M
 
 /// Where the IPC socket goes. Anyone who can connect to it can make mpv run
 /// commands, so prefer the per-user runtime directory over the shared /tmp.
+#[cfg(unix)]
 fn socket_dir() -> PathBuf {
     std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
@@ -291,8 +305,19 @@ fn socket_dir() -> PathBuf {
 }
 
 /// A fresh, private IPC socket path. `tag` only makes it recognisable.
+#[cfg(unix)]
 pub fn new_socket_path(tag: &str) -> PathBuf {
     socket_dir().join(format!("aperture-mpv-{tag}-{}.sock", uuid::Uuid::new_v4()))
+}
+
+/// Windows has named pipes instead: `\\.\pipe\name`. Only the current user's session can reach
+/// a pipe created by mpv, and the name is unguessable.
+#[cfg(windows)]
+pub fn new_socket_path(tag: &str) -> PathBuf {
+    PathBuf::from(format!(
+        r"\\.\pipe\aperture-mpv-{tag}-{}",
+        uuid::Uuid::new_v4()
+    ))
 }
 
 /// Both the socket closing and the process exiting report `Closed`; pass on only the first.
@@ -309,8 +334,10 @@ fn closed_once(sink: EventSink) -> EventSink {
 /// Start mpv with an IPC socket and connect to it.
 pub async fn play(opts: PlayOptions, sink: EventSink) -> Result<MpvHandle, String> {
     let sink = closed_once(sink);
-    let socket = socket_dir().join(format!("aperture-mpv-{}.sock", uuid::Uuid::new_v4()));
-    let mut cmd = tokio::process::Command::new("mpv");
+    let socket = new_socket_path("ext");
+    let mut cmd = tokio::process::Command::new(crate::sys::mpv_program());
+    #[cfg(windows)]
+    cmd.creation_flags(crate::sys::CREATE_NO_WINDOW);
     cmd.arg("--no-terminal")
         .arg("--force-window=immediate")
         .arg("--keep-open=no")
@@ -346,9 +373,12 @@ pub async fn play(opts: PlayOptions, sink: EventSink) -> Result<MpvHandle, Strin
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     cmd.kill_on_drop(false);
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("could not start mpv ({e}). Install it with: sudo dnf install mpv"))?;
+    let mut child = cmd.spawn().map_err(|e| {
+        format!(
+            "could not start mpv ({e}). {}",
+            crate::sys::mpv_install_hint()
+        )
+    })?;
 
     let sink_after = sink.clone();
     let socket_for_cleanup = socket.clone();

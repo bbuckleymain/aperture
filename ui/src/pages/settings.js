@@ -207,7 +207,7 @@ function Playback() {
     <${Row} title="Player" hint=${mpv ? "Auto sends HEVC, Dolby Vision, Atmos and MKV streams to mpv, and everything else to the built-in player." : external ? "Auto sends HEVC, Dolby Vision, Atmos and MKV streams to your video player app, and everything else to the built-in player." : android ? "No video player app is installed, so everything plays in the built-in player. Most debrid streams need one." : "mpv isn't installed, so everything plays in the built-in player. Most debrid streams need mpv."}>
       <${Segmented} label="Player" value=${p.engine} onChange=${(v) => set("player.engine", v)} options=${[{ value: "auto", label: "Auto" }, { value: "mpv", label: android && !mpv ? "Other app" : "mpv" }, { value: "builtin", label: "Built-in" }]} />
     </${Row}>
-    ${!android && mpv
+    ${!android && !bridge.isWindows && mpv
       ? html`<${Row} title="Play mpv inside Aperture" hint=${mpvInside ? "Videos play in this window with Aperture's controls. Off opens mpv in its own window." : "Needs libmpv: sudo dnf install mpv-libs, then restart Aperture. Until then mpv opens in its own window."}>
           <${Switch} checked=${p.inside && mpvInside} disabled=${!mpvInside} label="Play mpv inside Aperture" onChange=${(v) => set("player.inside", v)} />
         </${Row}>`
@@ -220,7 +220,7 @@ function Playback() {
           ${external ? html`<span class="pill ok">Player ready</span>` : html`<span class="pill">None found</span>`}
         </${Row}>`
       : html`<${Row} title="mpv" hint=${mpv ? "Found. It starts from Aperture and is controlled from the Now Playing bar." : "Install it for codecs the built-in player can't handle (HEVC, AC3, DTS)."}>
-          ${mpv ? html`<span class="pill ok">mpv ready</span>` : html`<code>sudo dnf install mpv</code>`}
+          ${mpv ? html`<span class="pill ok">mpv ready</span>` : html`<code>${bridge.mpvInstallCmd}</code>`}
         </${Row}>`}
     </div>
     ${android ? html`<h3>Touch (built-in player)</h3>
@@ -568,14 +568,16 @@ function TogetherSettings() {
         }} />
     </${Row}>
     </div>
-    <p class="muted small">Fedora's firewall blocks incoming connections by default. To let friends on your network in: <code>sudo firewall-cmd --add-port=${t.port}/tcp</code>. Add <code>--permanent</code> to keep it.</p>
+    ${bridge.isWindows
+      ? html`<p class="muted small">Windows Firewall asks the first time you host a room. Allow Aperture on <b>Private networks</b> so friends on your network can join.</p>`
+      : html`<p class="muted small">Fedora's firewall blocks incoming connections by default. To let friends on your network in: <code>sudo firewall-cmd --add-port=${t.port}/tcp</code>. Add <code>--permanent</code> to keep it.</p>`}
   </div>`;
 }
 
 function About() {
   return html`<div>
     <h2>About</h2>
-    <p>Aperture is a native client for Stremio-compatible addons, for Linux desktops and Android. It talks the open addon protocol and is not affiliated with Stremio or Nuvio.</p>
+    <p>Aperture is a native client for Stremio-compatible addons, for Linux, Windows and Android. It talks the open addon protocol and is not affiliated with Stremio or Nuvio.</p>
     <p class="muted">${bridge.isAndroid ? "Android shell: Tauri + the system WebView." : "Desktop shell: Tauri + WebKitGTK."} Core (downloads, rooms, networking): Rust. Interface: Preact.</p>
     <p class="muted">${bridge.isDesktop ? (bridge.isAndroid ? "Running in the Android app." : "Running in the desktop app.") : "Running in a browser preview: downloads are simulated and room hosting is unavailable."}</p>
   </div>`;

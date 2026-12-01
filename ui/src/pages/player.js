@@ -380,7 +380,7 @@ export function Player() {
       ${err
         ? html`<div class="p-error" role="alert"><h2>Can't play this in the built-in player</h2><p>${err}</p>
             <div class="row"><${Button} variant="primary" onClick=${back}>Pick another stream</${Button}>
-            ${other ? html`<${Button} icon="external" onClick=${openOther}>${mpv ? "Open in mpv" : "Open in another app"}</${Button}>` : bridge.isAndroid ? html`<span class="muted small">A player app such as mpv, VLC or MX Player plays almost anything.</span>` : html`<span class="muted small">mpv plays almost anything: <code>sudo dnf install mpv</code></span>`}</div></div>`
+            ${other ? html`<${Button} icon="external" onClick=${openOther}>${mpv ? "Open in mpv" : "Open in another app"}</${Button}>` : bridge.isAndroid ? html`<span class="muted small">A player app such as mpv, VLC or MX Player plays almost anything.</span>` : html`<span class="muted small">mpv plays almost anything: <code>${bridge.mpvInstallCmd}</code></span>`}</div></div>`
         : null}
       ${ended && info.type === "series"
         ? html`<div class="p-next"><p>Finished ${titleOf(info)}</p><div class="row"><${Button} variant="primary" icon="next" disabled=${nextBusy} onClick=${next}>${nextBusy ? "Finding next…" : "Next episode"}</${Button}><${Button} onClick=${back}>Back</${Button}></div></div>`
